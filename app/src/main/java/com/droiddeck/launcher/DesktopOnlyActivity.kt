@@ -72,6 +72,7 @@ import com.droiddeck.launcher.ui.SheetTab
 import com.droiddeck.launcher.ui.LinkRow
 import com.droiddeck.launcher.ui.DriverPage
 import com.droiddeck.launcher.ui.SLOT_RUNTIME
+import com.droiddeck.launcher.ui.SLOT_DISPLAY
 import kotlinx.coroutines.delay
 import com.droiddeck.launcher.ui.ActionRow
 import com.droiddeck.launcher.ui.SecondaryButton
@@ -1052,6 +1053,7 @@ private fun DesktopSettingsScreen(
     var gpuState by remember { mutableStateOf<GpuDriversState?>(null) }
     var gpuRefresh by remember { mutableStateOf(0) }
     val gpuFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val gpuSlotFocus = remember { listOf(SLOT_DISPLAY, SLOT_RUNTIME).associateWith { androidx.compose.ui.focus.FocusRequester() } }
     var showDrivers by rememberSaveable { mutableStateOf(false) }
     var driverSlot by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(tab, gpuRefresh, showDrivers, driverSlot) {
@@ -1171,7 +1173,7 @@ private fun DesktopSettingsScreen(
                 Column(modifier = Modifier.fillMaxSize()) {
                     TextButton(onClick = { showDrivers = false }) { Text(stringResource(R.string.common_back)) }
                     if (gpu == null) Text(stringResource(R.string.storage_computing), modifier = Modifier.padding(16.dp))
-                    else GpuDriversBody(gpu, gpuActions, true, gpuFocus, emptyMap(), onOpenSlot = { key, _ -> driverSlot = key })
+                    else GpuDriversBody(gpu, gpuActions, true, gpuFocus, gpuSlotFocus, onOpenSlot = { key, _ -> driverSlot = key })
                 }
             }
         } else {
