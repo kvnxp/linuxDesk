@@ -10,6 +10,23 @@ object Hashes {
     @JvmStatic
     fun sha256(file: File): String = hex(file, "SHA-256")
 
+    @JvmStatic
+    fun sha256(file: File, onProgress: java.util.function.LongConsumer): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(1 shl 20)
+        var readBytes = 0L
+        file.inputStream().buffered(1 shl 16).use { input ->
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+                readBytes += count
+                onProgress.accept(readBytes)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
     internal fun sha256(input: InputStream): String = hex(input, "SHA-256")
 
     @JvmStatic

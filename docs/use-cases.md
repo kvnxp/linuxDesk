@@ -42,3 +42,26 @@ fecha y qué se hizo. Objetivo: que ningún atasco vuelva a pasar sin diagnósti
 - 2026-12-31 — Creación del documento tras: atasco aparente en
   «Descomprimiendo» (A3, medido en Honor real), daemon Kotlin trabado (B2),
   pérdida de `.git` y submódulos (B3), borrado accidental de preparados (B1).
+
+## Wizard de instalación (portada por estado)
+
+La portada muestra el estado de **Linux** y del **escritorio KDE** por
+separado y el botón primario cambia según el estado. Si falta algo, abre el
+wizard en vez de instalar a ciegas:
+
+| Caso | Estado detectado | Flujo |
+|---|---|---|
+| Nada instalado | runtime ✗, escritorio ✗ | Portada: “Instalar Linux + escritorio” → wizard: pre-chequeo (red validada, espacio ≥ descargas + 4 GB) → descarga/verificación/extracción del runtime → ídem escritorio → “Abrir escritorio” |
+| Solo runtime | runtime ✓, escritorio ✗ | Portada: “Instalar escritorio” → wizard salta el paso de runtime |
+| Instalación interrumpida | marcador/journal sin completar | Portada: “Continuar instalación” (la descarga se reanuda por Range; la extracción reinicia desde staging) |
+| Todo instalado | ✓ / ✓ | Portada: “Abrir escritorio” directo a la sesión |
+| Sin red al abrir el wizard | chequeo `VALIDATED` falso | Botón Instalar deshabilitado con el motivo visible; no se gasta tiempo en descargas que morirán |
+| Sin espacio | libre < descargas + 4 GB | Ídem, mostrando GB libres y necesarios |
+| Catálogo no responde | `fetchRelease()` null | Error visible en el pre-chequeo; Reintentar re-chequea |
+| Cancelar (solo escritorio) | botón Cancelar con token (desconecta HTTP/Range) | Vuelve al paso de instalación con nota “nada se perdió”; el runtime no es cancelable en curso (su `install()` no acepta token): se muestra la nota de reanudación |
+| Progreso | descarga % (fracción del Downloader), verificación % (hash con reporte por MB), extracción % (**nuevo**: bytes del `.tzst` consumidos/archivo, tope 99 hasta cerrar) | Barra lineal determinada cuando hay %; indeterminada solo en etapas sin medida |
+| Proceso muerto a mitad | el SO mata la app | Al volver, el estado se recalcula (`isInstalled`/`desktopInstalled`/journal) y el wizard continúa desde la descarga parcial |
+
+Notas de implementación: el `%` de instalación antes se descartaba en la
+portada (solo se usaba el texto de etapa); la extracción reportaba `-1`
+siempre. Ambos quedaron corregidos al crear el wizard.

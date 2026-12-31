@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -69,10 +70,28 @@ import com.droiddeck.launcher.ui.modeSheetTabs
 import com.droiddeck.launcher.ui.sheetTabLabel
 import com.droiddeck.launcher.wayland.HdrSupport
 
+private enum class WzPhase { CHECKING, READY, RUNNING, DONE, ERROR, CANCELLED }
+
 class DesktopOnlyActivity : ComponentActivity() {
-    private var working by mutableStateOf(false)
-    private var stage by mutableStateOf("")
     private var showSettings by mutableStateOf(false)
+    private var showWizard by mutableStateOf(false)
+    private var runtimeInstalled by mutableStateOf(false)
+    private var desktopInstalled by mutableStateOf(false)
+    private var desktopInterrupted by mutableStateOf(false)
+    private var wzPhase by mutableStateOf(WzPhase.CHECKING)
+    private var wzStage by mutableStateOf("")
+    private var wzPercent by mutableIntStateOf(-1)
+    private var wzStep by mutableStateOf("")
+    private var wzError by mutableStateOf<String?>(null)
+    private var wzRuntimeSize by mutableStateOf(0L)
+    private var wzDesktopSize by mutableStateOf(0L)
+    private var wzFreeBytes by mutableStateOf(0L)
+    private var wzOnline by mutableStateOf(false)
+    private var wzCancelling by mutableStateOf(false)
+    private var wzRuntimeDone by mutableStateOf(false)
+    private var wzDesktopDone by mutableStateOf(false)
+    @Volatile private var installRunning = false
+    @Volatile private var cancelToken: com.droiddeck.launcher.core.Downloader.Cancellation? = null
 
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(newBase)
@@ -81,15 +100,28 @@ class DesktopOnlyActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        refreshStatus()
         setContent {
             DroidDeckTheme {
                 if (showSettings) {
                     DesktopSettingsScreen(onBack = { showSettings = false })
+                } else if (showWizard) {
+                    DesktopWizardScreen(
+                        phase = wzPhase, stage = wzStage, percent = wzPercent, step = wzStep, error = wzError,
+                        runtimeSize = wzRuntimeSize, desktopSize = wzDesktopSize, freeBytes = wzFreeBytes,
+                        online = wzOnline, runtimeDone = wzRuntimeDone, desktopDone = wzDesktopDone,
+                        cancelling = wzCancelling,
+                        onInstall = { runWizardInstall() },
+                        onCancelInstall = { cancelWizardInstall() },
+                        onRetry = { startWizardCheck() },
+                        onOpenDesktop = { openDesktop() },
+                        onClose = { showWizard = false; refreshStatus() },
+                    )
                 } else {
                     DesktopOnlyScreen(
-                        working = working,
-                        stage = stage,
-                        onStart = { startDesktop() },
+                        runtimeInstalled = runtimeInstalled, desktopInstalled = desktopInstalled,
+                        desktopInterrupted = desktopInterrupted,
+                        onPrimary = { if (runtimeInstalled && desktopInstalled) openDesktop() else openWizard() },
                         onSettings = { showSettings = true },
                     )
                 }
@@ -97,71 +129,344 @@ class DesktopOnlyActivity : ComponentActivity() {
         }
     }
 
-    private fun startDesktop() {
-        if (working || LinuxRuntimeInstaller.isBusy()) return
-        if (LinuxRuntime.isInstalled(this) && DesktopCatalog.desktopInstalled(this)) {
-            startActivity(
-                Intent(this, SessionActivity::class.java)
-                    .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP)
-            )
-            return
-        }
-        working = true
+    override fun onResume() {
+        super.onResume()
+        refreshStatus()
+    }
+
+    private fun refreshStatus() {
+        runtimeInstalled = LinuxRuntime.isInstalled(this)
+        desktopInstalled = DesktopCatalog.desktopInstalled(this)
+        desktopInterrupted = !desktopInstalled &&
+            DesktopCatalog.interrupted(this).any { it.id == DesktopCatalog.DESKTOP_ID }
+    }
+
+    private fun openDesktop() {
+        startActivity(
+            Intent(this, SessionActivity::class.java)
+                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP)
+        )
+    }
+
+    private fun openWizard() {
+        showWizard = true
+        startWizardCheck()
+    }
+
+    private fun startWizardCheck() {
+        wzPhase = WzPhase.CHECKING
+        wzError = null
+        wzStage = ""
+        wzPercent = -1
+        wzCancelling = false
+        wzRuntimeDone = runtimeInstalled
+        wzDesktopDone = desktopInstalled
         Thread({
-            val problem: String? = try {
-                if (!LinuxRuntime.isInstalled(this)) {
-                    val release = LinuxRuntimeInstaller.fetchRelease()
-                    if (release == null) {
-                        LinuxRuntimeInstaller.catalogError()
-                    } else {
-                        val ok = LinuxRuntimeInstaller.install(this, release) { s, p ->
-                            runOnUiThread { stage = s }
-                        }
-                        if (ok) null else LinuxRuntimeInstaller.installError()
-                    }
-                } else if (!DesktopCatalog.desktopInstalled(this)) {
-                    DesktopCatalog.install(this, DesktopCatalog.desktopEntry(this)) { s, p ->
-                        runOnUiThread { stage = s }
-                    }
-                } else null
-            } catch (e: Exception) {
-                e.message ?: e.javaClass.simpleName
-            }
+            val release = runCatching { LinuxRuntimeInstaller.fetchRelease() }.getOrNull()
+            val entrySize = DesktopCatalog.desktopEntry(this).size
+            val online = isOnline()
+            val free = runCatching { android.os.StatFs(filesDir.path).availableBytes }.getOrDefault(0L)
             runOnUiThread {
-                working = false
-                stage = problem ?: ""
-                if (problem == null && !isFinishing && !isDestroyed) {
-                    startActivity(
-                        Intent(this, SessionActivity::class.java)
-                            .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP)
-                    )
+                wzRuntimeSize = release?.size ?: 0L
+                wzDesktopSize = entrySize
+                wzOnline = online
+                wzFreeBytes = free
+                wzPhase = WzPhase.READY
+                if (release == null) {
+                    wzError = LinuxRuntimeInstaller.catalogError() ?: getString(R.string.user_apps_download_failed)
                 }
             }
-        }, "desktop-setup").start()
+        }, "wizard-check").start()
+    }
+
+    private fun listenerFor(): LinuxRuntimeInstaller.ProgressListener =
+        object : LinuxRuntimeInstaller.ProgressListener {
+            override fun onProgress(stage: String, percent: Int) =
+                onProgress(LinuxRuntimeInstaller.Step.OTHER, stage, percent)
+
+            override fun onProgress(step: LinuxRuntimeInstaller.Step, stage: String, percent: Int) {
+                runOnUiThread {
+                    wzStage = stage
+                    wzPercent = percent
+                }
+            }
+        }
+
+    private fun runWizardInstall() {
+        if (installRunning || LinuxRuntimeInstaller.isBusy()) return
+        installRunning = true
+        wzPhase = WzPhase.RUNNING
+        wzError = null
+        wzStage = ""
+        wzPercent = -1
+        wzCancelling = false
+        val token = com.droiddeck.launcher.core.Downloader.Cancellation()
+        cancelToken = token
+        Thread({
+            var problem: String? = null
+            var cancelled = false
+            try {
+                if (!LinuxRuntime.isInstalled(this)) {
+                    runOnUiThread { wzStep = "runtime" }
+                    val release = LinuxRuntimeInstaller.fetchRelease()
+                    problem = if (release == null) {
+                        LinuxRuntimeInstaller.catalogError()
+                    } else {
+                        val ok = LinuxRuntimeInstaller.install(this, release, listenerFor())
+                        if (ok) null else LinuxRuntimeInstaller.installError()
+                    }
+                    if (problem == null) runOnUiThread { wzRuntimeDone = true }
+                }
+                if (problem == null && !DesktopCatalog.desktopInstalled(this)) {
+                    runOnUiThread { wzStep = "desktop"; wzPercent = -1 }
+                    problem = DesktopCatalog.install(this, DesktopCatalog.desktopEntry(this), token, listenerFor())
+                    cancelled = token.getAsBoolean()
+                    if (problem == null) runOnUiThread { wzDesktopDone = true }
+                }
+            } catch (e: Exception) {
+                problem = e.message ?: e.javaClass.simpleName
+            }
+            runOnUiThread {
+                installRunning = false
+                cancelToken = null
+                refreshStatus()
+                wzRuntimeDone = runtimeInstalled
+                wzDesktopDone = desktopInstalled
+                when {
+                    cancelled -> wzPhase = WzPhase.CANCELLED
+                    problem != null -> {
+                        wzPhase = WzPhase.ERROR
+                        wzError = problem
+                    }
+                    else -> wzPhase = WzPhase.DONE
+                }
+            }
+        }, "wizard-install").start()
+    }
+
+    private fun cancelWizardInstall() {
+        wzCancelling = true
+        cancelToken?.cancel()
+    }
+
+    private fun isOnline(): Boolean {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 }
 
 @Composable
-private fun DesktopOnlyScreen(working: Boolean, stage: String, onStart: () -> Unit, onSettings: () -> Unit) {
+private fun StatusRow(label: String, state: String, ok: Boolean) {
+    Row(
+        modifier = Modifier.padding(top = 12.dp).fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, color = MaterialTheme.colorScheme.onBackground)
+        Text(
+            state,
+            color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun DesktopOnlyScreen(
+    runtimeInstalled: Boolean, desktopInstalled: Boolean, desktopInterrupted: Boolean,
+    onPrimary: () -> Unit, onSettings: () -> Unit,
+) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (working) {
-            CircularProgressIndicator()
-            if (stage.isNotEmpty()) {
-                Text(stage, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(top = 16.dp))
+        Text("LinuxDesk", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
+        Column(modifier = Modifier.fillMaxWidth().padding(top = 24.dp)) {
+            StatusRow(
+                stringResource(R.string.home_linux_row),
+                stringResource(if (runtimeInstalled) R.string.status_installed else R.string.status_not_installed),
+                runtimeInstalled,
+            )
+            StatusRow(
+                stringResource(R.string.home_desktop_row),
+                stringResource(
+                    when {
+                        desktopInstalled -> R.string.status_installed
+                        desktopInterrupted -> R.string.status_interrupted
+                        else -> R.string.status_not_installed
+                    }
+                ),
+                desktopInstalled,
+            )
+        }
+        val primary = when {
+            runtimeInstalled && desktopInstalled -> stringResource(R.string.home_open_desktop)
+            desktopInterrupted -> stringResource(R.string.home_continue_install)
+            !runtimeInstalled -> stringResource(R.string.home_install_all)
+            else -> stringResource(R.string.home_install_desktop)
+        }
+        Button(onClick = onPrimary, modifier = Modifier.padding(top = 24.dp)) {
+            Text(primary)
+        }
+        OutlinedButton(onClick = onSettings, modifier = Modifier.padding(top = 12.dp)) {
+            Text(stringResource(R.string.rail_setup))
+        }
+    }
+}
+
+private fun formatGb(bytes: Long): String =
+    String.format(java.util.Locale.US, "%.1f GB", bytes / 1_073_741_824.0)
+
+@Composable
+private fun DesktopWizardScreen(
+    phase: WzPhase, stage: String, percent: Int, step: String, error: String?,
+    runtimeSize: Long, desktopSize: Long, freeBytes: Long, online: Boolean,
+    runtimeDone: Boolean, desktopDone: Boolean, cancelling: Boolean,
+    onInstall: () -> Unit, onCancelInstall: () -> Unit, onRetry: () -> Unit,
+    onOpenDesktop: () -> Unit, onClose: () -> Unit,
+) {
+    androidx.activity.compose.BackHandler(enabled = phase != WzPhase.RUNNING) { onClose() }
+    val neededBytes = runtimeSize + desktopSize + 4L * 1_073_741_824L
+    val spaceOk = neededBytes > 0 && freeBytes >= neededBytes
+    val canInstall = phase == WzPhase.READY && online && spaceOk && error == null
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            stringResource(R.string.wizard_title),
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        Column(modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
+            StatusRow(
+                stringResource(R.string.home_linux_row),
+                stringResource(
+                    when {
+                        runtimeDone -> R.string.status_installed
+                        phase == WzPhase.RUNNING && step == "runtime" -> R.string.status_installing
+                        else -> R.string.status_not_installed
+                    }
+                ),
+                runtimeDone,
+            )
+            StatusRow(
+                stringResource(R.string.home_desktop_row),
+                stringResource(
+                    when {
+                        desktopDone -> R.string.status_installed
+                        phase == WzPhase.RUNNING && step == "desktop" -> R.string.status_installing
+                        else -> R.string.status_not_installed
+                    }
+                ),
+                desktopDone,
+            )
+        }
+        when (phase) {
+            WzPhase.CHECKING -> {
+                CircularProgressIndicator(modifier = Modifier.padding(top = 32.dp))
+                Text(
+                    stringResource(R.string.wizard_checking),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
             }
-        } else {
-            Button(onClick = onStart) {
-                Text(stringResource(R.string.rail_desktop))
+            WzPhase.READY -> {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 24.dp)) {
+                    Text(
+                        (if (online) "✓ " else "✕ ") + stringResource(R.string.wizard_requirement_network),
+                        color = if (online) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                        (if (spaceOk) "✓ " else "✕ ") + stringResource(R.string.wizard_requirement_space) +
+                            ": " + formatGb(freeBytes),
+                        color = if (spaceOk) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    if (neededBytes > 0) {
+                        Text(
+                            stringResource(R.string.wizard_space_needed, neededBytes / 1_073_741_824.0),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                    if (error != null) {
+                        Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+                    }
+                }
+                Button(onClick = onInstall, enabled = canInstall, modifier = Modifier.padding(top = 24.dp)) {
+                    Text(stringResource(R.string.wizard_install_button))
+                }
+                TextButton(onClick = onClose, modifier = Modifier.padding(top = 8.dp)) {
+                    Text(stringResource(R.string.wizard_close))
+                }
             }
-            OutlinedButton(onClick = onSettings, modifier = Modifier.padding(top = 12.dp)) {
-                Text(stringResource(R.string.rail_setup))
+            WzPhase.RUNNING -> {
+                Text(
+                    stringResource(if (step == "runtime") R.string.wizard_installing_runtime else R.string.wizard_installing_desktop),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(top = 24.dp),
+                )
+                if (stage.isNotEmpty()) {
+                    Text(stage, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                }
+                if (percent >= 0) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { percent / 100f },
+                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                    )
+                    Text("$percent%", color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(top = 8.dp))
+                } else {
+                    androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
+                }
+                Text(
+                    stringResource(R.string.wizard_resume_note),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+                if (step == "desktop") {
+                    OutlinedButton(onClick = onCancelInstall, enabled = !cancelling, modifier = Modifier.padding(top = 16.dp)) {
+                        Text(stringResource(if (cancelling) R.string.wizard_cancelling else R.string.wizard_cancel))
+                    }
+                }
             }
-            if (stage.isNotEmpty()) {
-                Text(stage, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(top = 16.dp))
+            WzPhase.DONE -> {
+                Text(
+                    stringResource(R.string.wizard_done),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(top = 24.dp),
+                )
+                Button(onClick = onOpenDesktop, modifier = Modifier.padding(top = 16.dp)) {
+                    Text(stringResource(R.string.wizard_open_desktop))
+                }
+                TextButton(onClick = onClose, modifier = Modifier.padding(top = 8.dp)) {
+                    Text(stringResource(R.string.wizard_close))
+                }
+            }
+            WzPhase.ERROR -> {
+                Text(error ?: "", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 24.dp))
+                Button(onClick = onRetry, modifier = Modifier.padding(top = 16.dp)) {
+                    Text(stringResource(R.string.wizard_retry))
+                }
+                TextButton(onClick = onClose, modifier = Modifier.padding(top = 8.dp)) {
+                    Text(stringResource(R.string.wizard_close))
+                }
+            }
+            WzPhase.CANCELLED -> {
+                Text(
+                    stringResource(R.string.wizard_cancelled_note),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(top = 24.dp),
+                )
+                Button(onClick = onInstall, modifier = Modifier.padding(top = 16.dp)) {
+                    Text(stringResource(R.string.wizard_install_button))
+                }
+                TextButton(onClick = onClose, modifier = Modifier.padding(top = 8.dp)) {
+                    Text(stringResource(R.string.wizard_close))
+                }
             }
         }
     }

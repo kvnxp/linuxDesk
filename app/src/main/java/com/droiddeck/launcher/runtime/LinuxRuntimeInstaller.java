@@ -23,6 +23,7 @@ import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -455,8 +456,14 @@ public final class LinuxRuntimeInstaller {
 
             keepPartial = false;
             RuntimeAutoUpdate.downloading(context, release.version, false);
-            if (listener != null) listener.onProgress(Step.VERIFYING, context.getString(R.string.rtinst_verifying), -1);
-            String actual = Hashes.sha256(archive);
+            if (listener != null) listener.onProgress(Step.VERIFYING, context.getString(R.string.rtinst_verifying), 0);
+            long archiveBytes = archive.length();
+            String actual = Hashes.sha256(archive, done -> {
+                if (listener != null && archiveBytes > 0) {
+                    listener.onProgress(Step.VERIFYING, context.getString(R.string.rtinst_verifying),
+                            (int) Math.min(100, done * 100 / archiveBytes));
+                }
+            });
             if (!release.sha256.equalsIgnoreCase(actual))
                 return fail("Runtime checksum mismatch", "wanted " + release.sha256 + ", got " + actual);
 
@@ -696,8 +703,11 @@ public final class LinuxRuntimeInstaller {
         long entries = 0;
         String extracting = context.getString(R.string.rtinst_extracting);
         java.util.LinkedHashMap<File, String> links = new java.util.LinkedHashMap<>();
-        try (InputStream in = new ZstdCompressorInputStream(
+        long archiveBytes = archive.length();
+        int lastPercent = -1;
+        try (CountingInputStream counting = new CountingInputStream(
                 new BufferedInputStream(new FileInputStream(archive), 1 << 16));
+             InputStream in = new ZstdCompressorInputStream(counting);
              TarArchiveInputStream tar = new TarArchiveInputStream(in)) {
             TarArchiveEntry entry;
             while ((entry = tar.getNextTarEntry()) != null) {
@@ -739,15 +749,34 @@ public final class LinuxRuntimeInstaller {
                     try (OutputStream out = new FileOutputStream(part)) {
                         byte[] buffer = new byte[1 << 16];
                         int read;
-                        while ((read = tar.read(buffer)) != -1) out.write(buffer, 0, read);
+                        long written = 0;
+                        while ((read = tar.read(buffer)) != -1) {
+                            out.write(buffer, 0, read);
+                            written += read;
+                            if (written >= (1L << 24)) {
+                                written = 0;
+                                if (listener != null && archiveBytes > 0) {
+                                    int pct = (int) Math.min(99, counting.count * 100 / archiveBytes);
+                                    if (pct != lastPercent) {
+                                        listener.onProgress(extracting, pct);
+                                        lastPercent = pct;
+                                    }
+                                }
+                            }
+                        }
                     }
                     if ((entry.getMode() & 0111) != 0) part.setExecutable(true, false);
                     place(part, file);
                 } else {
                     continue;
                 }
-                if (++entries % 2000 == 0 && listener != null) {
-                    listener.onProgress(extracting, -1);
+                ++entries;
+                if (listener != null && archiveBytes > 0) {
+                    int pct = (int) Math.min(99, counting.count * 100 / archiveBytes);
+                    if (pct != lastPercent) {
+                        listener.onProgress(extracting, pct);
+                        lastPercent = pct;
+                    }
                 }
             }
             for (java.util.Map.Entry<File, String> link : links.entrySet()) {
@@ -766,6 +795,35 @@ public final class LinuxRuntimeInstaller {
         } catch (Exception e) {
             Log.e(TAG, "extract", e);
             return false;
+        }
+    }
+
+    private static final class CountingInputStream extends FilterInputStream {
+        long count;
+
+        CountingInputStream(InputStream in) {
+            super(in);
+        }
+
+        @Override
+        public int read() throws IOException {
+            int read = super.read();
+            if (read >= 0) count++;
+            return read;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            int read = super.read(buffer, offset, length);
+            if (read > 0) count += read;
+            return read;
+        }
+
+        @Override
+        public long skip(long amount) throws IOException {
+            long skipped = super.skip(amount);
+            count += skipped;
+            return skipped;
         }
     }
 

@@ -210,7 +210,9 @@ object DesktopCatalog {
                 }
                 if (!ok || cancelled?.getAsBoolean() == true) return context.getString(R.string.user_apps_download_failed)
                 report.onProgress(LinuxRuntimeInstaller.Step.VERIFYING, context.getString(R.string.rtinst_verifying), -1)
-                val actual = Hashes.sha256(download)
+                val actual = Hashes.sha256(download, java.util.function.LongConsumer { done ->
+                    if (entry.size > 0) report.onProgress(LinuxRuntimeInstaller.Step.VERIFYING, context.getString(R.string.rtinst_verifying), minOf(100, (done * 100 / entry.size).toInt()))
+                })
                 if (!entry.sha256.equals(actual, ignoreCase = true)) return context.getString(R.string.deskpkg_checksum_mismatch)
             }
             if (cancelled?.getAsBoolean() == true) return context.getString(R.string.user_apps_download_failed)
