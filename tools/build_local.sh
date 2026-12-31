@@ -56,9 +56,8 @@ for tool in curl tar zstd shasum unzip python3 go rpm2cpio cpio; do
         exit 1
     fi
 done
-if [[ -f "${repo_root}/tools/gamescope/release.env" \
-        || -f "${repo_root}/tools/droiddeck-esync/release.env" ]] && ! command -v gh >/dev/null 2>&1; then
-    echo "GitHub CLI is required to download the pinned Gamescope and droiddeck-esync release assets." >&2
+if [[ -f "${repo_root}/tools/gamescope/release.env" ]] && ! command -v gh >/dev/null 2>&1; then
+    echo "GitHub CLI is required to download the pinned Gamescope release assets." >&2
     exit 1
 fi
 
@@ -172,16 +171,6 @@ reuse_ci_components() {
     done
     return 1
 }
-fetch_ci_xbox() {
-    local stored="${ci_cache}/${ci_run}-xbox" part
-    if [[ ! -d "${stored}" ]]; then
-        part=$(mktemp -d "${ci_cache}/${ci_run}-xbox.part.XXXXXX")
-        gh run download "${ci_run}" -R "${github_repo}" -n xbox-arm64 -D "${part}" >/dev/null 2>&1 || { rm -rf "${part}"; return 1; }
-        # rename(2) refuses a non-empty destination, so a copy another build published first wins.
-        python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "${part}" "${stored}" 2>/dev/null || rm -rf "${part}"
-    fi
-    rm -rf "${xbox_out}" && mkdir -p "${xbox_out}" && cp -R "${stored}/." "${xbox_out}/"
-}
 
 git_common=$(git -C "${repo_root}" rev-parse --path-format=absolute --git-common-dir)
 proot_out="${repo_root}/app/src/main/jniLibs/arm64-v8a"
@@ -256,38 +245,7 @@ else
         '
 
     . "${repo_root}/tools/linuxfs/debian-image.env"
-    x86_key=$(inputs_hash "$DEBIAN_IMAGE" tools/linuxfs/build-x86-preloads.sh tools/linuxfs/preload tools/linuxfs/fex \
-        app/src/main/cpp/fakeinput_steam.cpp)
-    x86_stage="${staging_dir}/x86-preloads"
-    if restore_step x86-preloads "${x86_key}" "${linuxfs_dir}"; then :; else
-        x86_platform=linux/amd64
-        x86_packages="gcc g++ gcc-multilib g++-multilib binutils"
-        x86_cross=0
-        if [[ "${docker_platform}" == linux/arm64 ]]; then
-            x86_platform=linux/arm64
-            x86_packages="gcc-x86-64-linux-gnu g++-x86-64-linux-gnu gcc-i686-linux-gnu g++-i686-linux-gnu libc6-dev-amd64-cross libc6-dev-i386-cross binutils-x86-64-linux-gnu binutils-i686-linux-gnu"
-            x86_cross=1
-        fi
-        docker run --rm --platform "${x86_platform}" -e X86_CROSS="${x86_cross}" -e X86_PACKAGES="${x86_packages}" \
-            -v "${repo_root}:/src" -v "${git_common}:${git_common}" -w /src "$DEBIAN_IMAGE" bash -c '
-                set -euo pipefail
-                printf "deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n" > /etc/apt/sources.list
-                apt-get -o Acquire::Check-Valid-Until=false update -qq
-                DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $X86_PACKAGES >/dev/null
-                tools/linuxfs/build-x86-preloads.sh app/src/main/assets/linuxfs
-                chown -R '"$(id -u):$(id -g)"' app/src/main/assets/linuxfs
-            '
-        mkdir -p "${x86_stage}"
-        cp -R "${linuxfs_dir}/x86_64" "${linuxfs_dir}/i386" "${x86_stage}/"
-        save_step x86-preloads "${x86_key}" "${x86_stage}"
-    fi
 
-    vr_out="${linuxfs_dir}/usr/local/lib/droiddeck-vr"
-    vr_key=$(inputs_hash "${image_id} ${ndk_version} ${VK_INCLUDE:-}" tools/vr xr-core/src/main/cpp app/src/main/cpp/waylandcomp/generated/xdg-shell-protocol.c)
-    if ! restore_step vr "${vr_key}" "${vr_out}"; then
-        DROIDDECK_BUILD_IMAGE="${image_name}" "${repo_root}/tools/vr/build.sh" "${vr_out}"
-        save_step vr "${vr_key}" "${vr_out}"
-    fi
 
     gpuload_out="${linuxfs_dir}/usr/local/lib/droiddeck-gpuload"
     gpuload_key=$(inputs_hash "${image_id} ${ndk_version} ${VK_INCLUDE:-}" tools/gpuload)
@@ -342,39 +300,6 @@ else
     printf '%s  %s\n' "${DWARFS_PAYLOAD_SHA256}" "${linuxfs_dir}/usr/local/lib/droiddeck/dwarfsextract" | shasum -a 256 -c - >&2
     install -m644 "${repo_root}/tools/linuxfs/licenses/dwarfs-LICENSE" "${linuxfs_dir}/usr/local/share/licenses/dwarfs/LICENSE"
 
-    sync_assets="${repo_root}/app/src/main/assets/droiddeck-esync"
-    if [[ -f "${repo_root}/tools/droiddeck-esync/release.env" ]]; then
-        . "${repo_root}/tools/droiddeck-esync/release.env"
-        sync_archive=$(cached "${SYNC_BUNDLE_SHA256}" "${SYNC_BUNDLE_ASSET}" \
-            bash -c 'curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$out" "$0"' "https://gitlab.com/api/v4/projects/droiddeck%2F${SYNC_BUNDLE_REPO#*/}/packages/generic/release-files/${SYNC_BUNDLE_TAG}/${SYNC_BUNDLE_ASSET}")
-        rm -rf "${sync_assets}"
-        mkdir -p "${sync_assets}"
-        zstd -dc "${sync_archive}" | tar -xf - -C "${sync_assets}"
-        test -f "${sync_assets}/index.json"
-        test -f "${sync_assets}/index.json.sig"
-    elif [[ -d "${sync_assets}" ]]; then
-        echo "No tools/droiddeck-esync/release.env: the APK bundles the droiddeck-esync packs already in ${sync_assets}." >&2
-    fi
-
-    msi_pkgs="${staging_dir}/msi-pkgs"
-    msi_dir="${linuxfs_dir}/usr/local/lib/droiddeck-msitools"
-    mkdir -p "${msi_pkgs}" "${msi_dir}"
-    while read -r package_sha256 package_url; do
-        [[ -n "${package_url}" ]] || continue
-        package_archive=$(cached "${package_sha256}" "$(basename "${package_url}")" \
-            bash -c 'curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$out" "$0"' "${package_url}")
-        tar -xJf "${package_archive}" -C "${msi_pkgs}"
-    done < <(grep -v '^#' "${repo_root}/tools/msitools/packages.txt")
-    for tool in msiinfo cabextract; do install -m644 "${msi_pkgs}/usr/bin/${tool}" "${msi_dir}/${tool}"; done
-    for tool in 7z 7z.so; do install -m644 "${msi_pkgs}/usr/lib/7zip/${tool}" "${msi_dir}/${tool}"; done
-    for library in libmsi-1.0.so.0 libgsf-1.so.114 libgcab-1.0.so.0; do
-        cp -L "${msi_pkgs}/usr/lib/${library}" "${msi_dir}/${library}"
-    done
-    mkdir -p "${linuxfs_dir}/usr/local/share/licenses/droiddeck-msitools"
-    for license in NOTICE GPL-2 GPL-3 LGPL-2.1 7zip-License 7zip-unRarLicense; do
-        install -m644 "${repo_root}/tools/msitools/licenses/${license}" \
-            "${linuxfs_dir}/usr/local/share/licenses/droiddeck-msitools/${license}"
-    done
 
     mango_dir="${linuxfs_dir}/usr/local/lib/mangoapp"
     mango_pkgs="${staging_dir}/mango-pkgs"
@@ -442,21 +367,6 @@ else
     fi
 fi
 
-sync_assets="${repo_root}/app/src/main/assets/droiddeck-esync"
-if [[ -f "${repo_root}/tools/droiddeck-esync/release.env" ]]; then
-    # Packs revoked after a bundle was published are dropped from local and CI-prepared bundles alike.
-    . "${repo_root}/tools/droiddeck-esync/release.env"
-    sync_index=$(mktemp)
-    curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "${sync_index}" "https://gitlab.com/api/v4/projects/droiddeck%2F${SYNC_BUNDLE_REPO#*/}/packages/generic/release-files/${SYNC_BUNDLE_TAG}/index.json"
-    revoked=$(python3 -c 'import json, sys; print(" ".join(p["id"] for p in json.load(open(sys.argv[1]))["packs"] if p.get("revoked") is True))' "${sync_index}")
-    for id in ${revoked}; do
-        if [[ -e "${sync_assets}/packs/${id}.tzst" ]]; then
-            echo "${SYNC_BUNDLE_ASSET} carries revoked pack ${id}; it is left out of the APK" >&2
-            rm -f "${sync_assets}/packs/${id}.tzst"
-        fi
-    done
-    rm -f "${sync_index}"
-fi
 
 cached() {
     local sha=$1 name=$2 out
@@ -550,55 +460,14 @@ fi
 
 cd "${repo_root}"
 [[ "${ci_components}" == 1 ]] || python3 tools/quest/build-driver.py "${NDK}"
-xbox_out="${linuxfs_dir}/usr/local/lib/droiddeck-xbox"
-xbox_key=$(inputs_hash "native-arm64-ubuntu24.04" tools/xbox)
-if [[ "${ci_components}" == 1 ]] && fetch_ci_xbox; then
-    echo "xbox: reused main CI run ${ci_run}"
-elif ! restore_step xbox "${xbox_key}" "${xbox_out}"; then
-    bash tools/xbox/build-local.sh
-    save_step xbox "${xbox_key}" "${xbox_out}"
-fi
 
 if [[ "${ci_components}" != 1 ]]; then
-    comet_out="${linuxfs_dir}/usr/local/lib/droiddeck-comet"
-    comet_key=$(inputs_hash "${image_id}" tools/comet)
-    if ! restore_step comet "${comet_key}" "${comet_out}"; then
-        DROIDDECK_BUILD_IMAGE="${image_name}" bash tools/comet/build-local.sh
-        save_step comet "${comet_key}" "${comet_out}"
-    fi
     # The NPU library is pinned by its hash (tools/lsfg-npu/release.env), so the image does not change it.
     lsfg_npu_out="${repo_root}/app/build/prepared-assets/lsfg-npu"
     lsfg_npu_key=$(inputs_hash "clang-18" tools/lsfg-npu tools/components/recipes/lsfg-npu.sh)
     if ! restore_step lsfg-npu "${lsfg_npu_key}" "${lsfg_npu_out}"; then
         DROIDDECK_BUILD_IMAGE="${image_name}" bash tools/lsfg-npu/build-local.sh
         save_step lsfg-npu "${lsfg_npu_key}" "${lsfg_npu_out}"
-    fi
-fi
-if [[ "${DROIDDECK_SKIP_RUST:-0}" != 1 ]]; then
-    upc_out="${linuxfs_dir}/usr/local/lib/droiddeck-ubisoft"
-    upc_key=$(inputs_hash "x86_64-pc-windows-gnu" tools/ubisoft-launcher/src tools/ubisoft-launcher/Cargo.toml tools/ubisoft-launcher/Cargo.lock tools/ubisoft-launcher/build.sh)
-    if ! restore_step ubisoft "${upc_key}" "${upc_out}"; then
-        command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 || { echo "x86_64-w64-mingw32-gcc is required for the Ubisoft launcher service (droiddeck-upc.exe)." >&2; exit 1; }
-        CARGO_TARGET_DIR="${cache_dir}/ubisoft-target" bash tools/ubisoft-launcher/build.sh "${upc_out}"
-        save_step ubisoft "${upc_key}" "${upc_out}"
-    fi
-    rockstar_out="${linuxfs_dir}/usr/local/lib/droiddeck-rockstar"
-    rockstar_key=$(inputs_hash "windows-gnu" tools/rockstar-launcher/src tools/rockstar-launcher/Cargo.toml tools/rockstar-launcher/Cargo.lock tools/rockstar-launcher/build.sh)
-    if ! restore_step rockstar "${rockstar_key}" "${rockstar_out}"; then
-        if [[ "$(uname -s)" == Darwin ]]; then
-            bash tools/rockstar-launcher/build-container.sh "${rockstar_out}"
-        else
-            command -v i686-w64-mingw32-gcc >/dev/null 2>&1 || { echo "i686-w64-mingw32-gcc is required for the Rockstar launcher service." >&2; exit 1; }
-            CARGO_TARGET_DIR="${cache_dir}/rockstar-target" bash tools/rockstar-launcher/build.sh "${rockstar_out}"
-        fi
-        save_step rockstar "${rockstar_key}" "${rockstar_out}"
-    fi
-    epic_out="${linuxfs_dir}/usr/local/lib/droiddeck-epic"
-    epic_key=$(inputs_hash "x86_64-pc-windows-gnu" tools/epic-launcher/src tools/epic-launcher/Cargo.toml tools/epic-launcher/Cargo.lock tools/epic-launcher/build.sh)
-    if ! restore_step epic "${epic_key}" "${epic_out}"; then
-        command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 || { echo "x86_64-w64-mingw32-gcc is required for EpicGamesLauncher.exe." >&2; exit 1; }
-        CARGO_TARGET_DIR="${cache_dir}/epic-target" bash tools/epic-launcher/build.sh "${epic_out}"
-        save_step epic "${epic_key}" "${epic_out}"
     fi
 fi
 python3 tools/powervr/fetch.py

@@ -12,10 +12,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = Path('app/build/runtime-inputs.json')
 PACKS = Path('app/build/packs')
-PACKED = {'assets/linuxfs/usr/local/lib/droiddeck-xbox/': 'xbox', 'assets/linuxfs/usr/local/lib/droiddeck-comet/': 'comet',
-          'assets/linuxfs/usr/local/lib/droiddeck-ubisoft/': 'ubisoft', 'assets/linuxfs/usr/local/lib/droiddeck-rockstar/': 'rockstar',
-          'assets/linuxfs/usr/local/lib/droiddeck-dirt/': 'dirt', 'assets/linuxfs/usr/local/lib/droiddeck-epic/': 'epic',
-          'assets/linuxfs/usr/local/lib/droiddeck-upscale/': 'upscale',
+PACKED = {'assets/linuxfs/usr/local/lib/droiddeck-upscale/': 'upscale',
           'assets/directaudio/': 'directaudio', 'assets/hybris/': 'powervr'}
 # DrWeb flags proot itself as Tool.Linux.Proot; the app runs the pack's copy through Android's linker.
 PACKED_FILES = {'lib/arm64-v8a/libproot.so': ('proot', 'libproot.so')}
@@ -23,19 +20,15 @@ PACKED_FILES = {'lib/arm64-v8a/libproot.so': ('proot', 'libproot.so')}
 PROOT_LOADER = {'lib/arm64-v8a/libproot-loader.so': 'libproot-loader.so'}
 PACKED_LIBRARIES = ['lib/arm64-v8a/libopencv_java4.so', 'lib/arm64-v8a/libmediapipe_tasks_jni.so']
 TEGRA_LIBRARIES = ['libdroiddeck_tegra_vtest.so', 'libdroiddeck_tegra_virgl.so', 'libdroiddeck_tegra_epoxy.so']
-PACK_NAMES = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler', 'powervr', 'ubisoft', 'rockstar', 'dirt', 'epic',
-              'upscale', 'machlator']
+PACK_NAMES = ['proot', 'directaudio', 'tracking', 'powervr', 'upscale']
 MALI_SOURCE_PATHS = ['tools/venus/layer', 'tools/venus/build-layer.sh']
 SOURCE_PATHS = ['app/build.gradle', 'app/src/main/cpp/fakeinput_steam.cpp', 'app/src/main/assets/pulseaudio.tzst',
                 'tools/linuxfs', 'tools/proot', 'tools/aaudio-sink', 'tools/directaudio', 'tools/packs',
-                'tools/gamescope/release.env', 'tools/droiddeck-esync/release.env',
-                'tools/mangoapp', 'tools/msitools', 'tools/pipewire', 'tools/comet', 'tools/xbox', 'tools/dirt-ws2', 'tools/upscale', 'tools/fossilize', 'tools/lsfg-npu', 'tools/ubisoft-launcher', 'tools/rockstar-launcher', 'tools/epic-launcher', 'tools/components', 'tools/ci', 'tools/build_local.sh',
+                'tools/gamescope/release.env', 'tools/mangoapp', 'tools/pipewire', 'tools/upscale', 'tools/fossilize', 'tools/lsfg-npu', 'tools/components', 'tools/ci', 'tools/build_local.sh',
                 *MALI_SOURCE_PATHS,
                 'tools/ime', 'tools/powervr', 'tools/hybris', 'tools/dxvk', 'tools/vulkan-wsi', 'tools/tegra',
                 'tools/release/runtime_inputs.py', 'app/src/main/assets/desktop-removal',
-                'tools/quest', 'xr-core/src/main/cpp', 'tools/vr/src', 'tools/vr/driver_droiddeck', 'tools/vr/layer', 'tools/vr/build.sh',
-                'tools/gpuload', 'app/src/main/resources/rockstar/legacy-cipher.bin',
-                'app/src/main/cpp/waylandcomp/src/headpose_shm.h',
+                'tools/gpuload', 'app/src/main/cpp/waylandcomp/src/headpose_shm.h',
                 'app/src/main/cpp/venc/venc_proto.h',
                 'app/src/main/cpp/waylandcomp/src/spatialpose_shm.h',
                 'app/src/main/cpp/adrenotools/src/hook/kgsl.h',
@@ -92,7 +85,7 @@ def staged_paths(copies):
 def outputs(root):
     result = {}
     skipped = staged_paths(copied(root))
-    for tree in ['linuxfs', 'directaudio', 'droiddeck-esync', 'desktop-removal', 'hybris']:
+    for tree in ['linuxfs', 'directaudio', 'desktop-removal', 'hybris']:
         base = root / 'app/src/main/assets' / tree
         for path in base.rglob('*'):
             if path.relative_to(root).as_posix() in skipped:
@@ -124,13 +117,6 @@ def required():
              'usr/local/bin/droiddeck-log-writer',
              'usr/local/bin/gamescope', 'usr/local/lib/droiddeck/uruntime', 'usr/local/lib/droiddeck/dwarfsextract',
              'usr/local/lib/droiddeck-pipewire.tzst']]
-    for arch in ['x86_64', 'i386']:
-        paths += ['assets/linuxfs/' + arch + '/' + lib for lib in ['libfakeinput.so', 'libddsession.so']]
-    paths += ['assets/linuxfs/x86_64/' + lib for lib in
-              ['libfaultreport.so', 'libvulkan-thunk.so', 'libwebkitinput.so']]
-    paths += ['assets/linuxfs/i386/libfaultreport.so']
-    paths += ['assets/linuxfs/usr/local/lib/droiddeck-msitools/' + name for name in
-              ['msiinfo', 'cabextract', '7z', '7z.so', 'libmsi-1.0.so.0', 'libgsf-1.so.114', 'libgcab-1.0.so.0']]
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-xclipse/' + name for name in
               ['libVkLayer_droiddeck_xclipse.so', 'VkLayer_droiddeck_xclipse.json']]
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-mali/libVkLayer_droiddeck_mali_compat.so',
@@ -141,29 +127,11 @@ def required():
     paths += ['assets/linuxfs/usr/local/bin/droiddeck-fossilize-replay']
     paths += ['assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/' + name for name in
               ['LICENSE', 'LICENSE.miniz', 'LICENSE.rapidjson', 'LICENSE.volk']]
-    paths += ['assets/linuxfs/usr/local/lib/droiddeck-vr/' + name for name in
-              ['droiddeck/bin/linuxarm64/driver_droiddeck.so', 'droiddeck/bin/linuxarm64/xr-display-mode',
-               'droiddeck/driver.vrdrivermanifest',
-               'droiddeck/resources/settings/default.vrsettings', 'layer/libVkLayer_droiddeck_vr.so',
-               'layer/VK_LAYER_DROIDDECK_vr.json', 'layer/VK_LAYER_DROIDDECK_vr_implicit.json',
-               'layer/libdroiddeck_vr_scheduling.so']]
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-gpuload/' + name for name in
               ['libVkLayer_droiddeck_gpuload.so', 'VK_LAYER_DROIDDECK_gpu_load.json',
                'libVkLayer_droiddeck_vramcap.so', 'VK_LAYER_DROIDDECK_vram_cap.json']]
-    for side in ['left', 'right']:
-        paths += [f'assets/linuxfs/usr/local/lib/droiddeck-vr/droiddeck/resources/rendermodels/droiddeck_hand_{side}/{name}'
-                  for name in [f'droiddeck_hand_{side}.json', 'hand.mtl', 'hand.png', 'hand_open.obj', 'hand_fist.obj',
-                               'thumb_index_open.obj', 'thumb_index_pinch.obj']]
-    for side in ['left', 'right']:
-        paths += [f'assets/linuxfs/usr/local/lib/droiddeck-vr/droiddeck/resources/rendermodels/droiddeck_hand_{side}_xr/droiddeck_hand_{side}_xr.json']
     paths += ['assets/linuxfs/usr/local/lib/mangoapp/' + name for name in
               ['mangoapp', 'libfmt.so.10', 'libspdlog.so.1.13', 'libglfw.so.3', 'libtraceevent.so.1', 'libtracefs.so.1']]
-    paths += ['assets/linuxfs/usr/local/lib/droiddeck-comet/' + name for name in
-              ['comet', 'GalaxyCommunication.exe', 'update-permissions.exe', 'LICENSE', 'version']]
-    paths += ['assets/linuxfs/usr/local/lib/droiddeck-xbox/' + name for name in
-              ['xodus-cli', 'xodus-service', 'version', 'backend.lock.json', 'runtime.lock.json', 'LICENSE.xodus', 'LICENSE.nexus', 'LICENSE.LGPL-2.1', 'LICENSE.nghttp2',
-               'windows/xgameruntime.dll', 'windows/winhttp.dll', 'windows/windows.web.dll', 'windows/twinapi.appcore.dll', 'windows/libnghttp2.dll',
-               'compat/PlayFabGameSave.dll', 'LICENSE.runtime-compat']]
     paths += ['assets/linuxfs/' + name for name in
               ['usr/local/share/droiddeck/ime-files.json', 'usr/local/share/droiddeck/ibus.profile',
                'usr/local/lib/droiddeck-ime/ibus-engine-pinyin', 'usr/local/lib/droiddeck-ime/libpyzy-1.0.so.0',
@@ -172,8 +140,7 @@ def required():
         paths += ['assets/directaudio/' + driver + '/' + name for name in
                   ['aarch64-unix/winedirectaudio.so', 'aarch64-windows/winedirectaudio.drv',
                    'i386-windows/winedirectaudio.drv', 'version.txt']]
-    paths += ['assets/droiddeck-esync/index.json', 'assets/droiddeck-esync/index.json.sig',
-              'lib/arm64-v8a/libproot.so', 'lib/arm64-v8a/libproot-loader.so',
+    paths += [              'lib/arm64-v8a/libproot.so', 'lib/arm64-v8a/libproot-loader.so',
               'lib/arm64-v8a/libdirectaudiorelay.so', 'assets/pulseaudio.tzst',
               'assets/lsfg-npu/libthorflow_skel.so']
     paths += ['assets/desktop-removal/' + name for name in
