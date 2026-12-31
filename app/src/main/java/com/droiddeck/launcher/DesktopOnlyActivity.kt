@@ -70,6 +70,7 @@ import com.droiddeck.launcher.ui.GpuDriversActions
 import com.droiddeck.launcher.ui.GpuDriversBody
 import com.droiddeck.launcher.ui.GpuDriversState
 import com.droiddeck.launcher.ui.SheetTab
+import com.droiddeck.launcher.ui.LinkRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.droiddeck.launcher.ui.NarrowPaneWidth
@@ -888,8 +889,9 @@ private fun DesktopSettingsScreen(
     var gpuState by remember { mutableStateOf<GpuDriversState?>(null) }
     var gpuRefresh by remember { mutableStateOf(0) }
     val gpuFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(tab, gpuRefresh) {
-        if (tab == SheetTab.DISPLAY) {
+    var showDrivers by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(tab, gpuRefresh, showDrivers) {
+        if (tab == SheetTab.DISPLAY || showDrivers) {
             gpuState = withContext(Dispatchers.IO) { runCatching { drivers.state() }.getOrNull() }
             gpuDrivers = runCatching { drivers.summary() }.getOrNull()
         }
@@ -971,6 +973,14 @@ private fun DesktopSettingsScreen(
                 label = { Text(stringResource(R.string.settings_developer)) },
             )
         }
+        if (showDrivers) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                TextButton(onClick = { showDrivers = false }) { Text(stringResource(R.string.common_back)) }
+                val gpu = gpuState
+                if (gpu == null) Text(stringResource(R.string.storage_computing), modifier = Modifier.padding(16.dp))
+                else GpuDriversBody(gpu, gpuActions, true, gpuFocus, emptyMap(), onOpenSlot = { _, _ -> })
+            }
+        } else {
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             if (tab == PERF_TAB) {
                 SettingsGroup(stringResource(R.string.setup_performance_cpu)) {
@@ -1158,13 +1168,13 @@ private fun DesktopSettingsScreen(
                     tab,
                     SheetExtras(drivers = { summary ->
                         SettingsGroup(stringResource(R.string.mode_drivers)) {
-                            val gpu = gpuState
-                            if (gpu == null) summary?.let { Text(it, modifier = Modifier.padding(8.dp)) }
-                            else GpuDriversBody(gpu, gpuActions, true, gpuFocus, emptyMap(), onOpenSlot = { _, _ -> })
+                            LinkRow(stringResource(R.string.sheet_graphics_drivers), summary ?: stringResource(R.string.common_auto),
+                                stringResource(R.string.store_open), "gpu-drivers") { showDrivers = true }
                         }
                     }),
                 )
             }
+        }
         }
     }
       }
