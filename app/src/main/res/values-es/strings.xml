@@ -5472,5 +5472,6 @@
     <string name="linux_file_mismatch">El archivo no coincide con la suma de verificación esperada. Elige el archivo original descargado.</string>
     <string name="linux_creating_backup">Creando copia de seguridad…</string>
     <string name="linux_restoring_backup">Restaurando copia…</string>
+    <string name="wizard_download_status">%1$s de %2$s · %3$s/s</string>
     <string name="linux_installing_file">Instalando desde archivo…</string>
 </resources>

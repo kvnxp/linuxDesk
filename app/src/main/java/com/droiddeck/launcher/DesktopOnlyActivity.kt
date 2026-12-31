@@ -95,6 +95,13 @@ class DesktopOnlyActivity : ComponentActivity() {
     private var wzCancelling by mutableStateOf(false)
     private var wzRuntimeDone by mutableStateOf(false)
     private var wzDesktopDone by mutableStateOf(false)
+    private var wzDownloaded by mutableStateOf(0L)
+    private var wzSpeed by mutableStateOf(0L)
+    private var wzTotal by mutableStateOf(0L)
+    private var wzDownloading by mutableStateOf(false)
+    @Volatile private var sampleTime = 0L
+    @Volatile private var sampleBytes = 0L
+    @Volatile private var speedEma = 0.0
     @Volatile private var installRunning = false
     @Volatile private var cancelToken: com.droiddeck.launcher.core.Downloader.Cancellation? = null
 
@@ -116,6 +123,8 @@ class DesktopOnlyActivity : ComponentActivity() {
                         runtimeSize = wzRuntimeSize, desktopSize = wzDesktopSize, freeBytes = wzFreeBytes,
                         online = wzOnline, runtimeDone = wzRuntimeDone, desktopDone = wzDesktopDone,
                         cancelling = wzCancelling,
+                        downloading = wzDownloading, downloadedBytes = wzDownloaded,
+                        totalBytes = wzTotal, speedBytes = wzSpeed,
                         onInstall = { runWizardInstall() },
                         onCancelInstall = { cancelWizardInstall() },
                         onRetry = { startWizardCheck() },
@@ -193,6 +202,27 @@ class DesktopOnlyActivity : ComponentActivity() {
                 runOnUiThread {
                     wzStage = stage
                     wzPercent = percent
+                    wzDownloading = step == LinuxRuntimeInstaller.Step.DOWNLOADING
+                    if (wzDownloading) {
+                        val total = if (wzStep == "runtime") wzRuntimeSize else wzDesktopSize
+                        wzTotal = total
+                        if (total > 0 && percent >= 0) {
+                            val done = total * percent / 100
+                            wzDownloaded = done
+                            val now = System.currentTimeMillis()
+                            val dt = now - sampleTime
+                            if (sampleTime > 0 && dt >= 250 && done >= sampleBytes) {
+                                val instant = (done - sampleBytes) * 1000.0 / dt
+                                speedEma = if (speedEma == 0.0) instant else speedEma * 0.7 + instant * 0.3
+                                wzSpeed = speedEma.toLong()
+                                sampleTime = now
+                                sampleBytes = done
+                            } else if (sampleTime == 0L) {
+                                sampleTime = now
+                                sampleBytes = done
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -205,6 +235,13 @@ class DesktopOnlyActivity : ComponentActivity() {
         wzStage = ""
         wzPercent = -1
         wzCancelling = false
+        wzDownloaded = 0L
+        wzSpeed = 0L
+        wzTotal = 0L
+        wzDownloading = false
+        sampleTime = 0L
+        sampleBytes = 0L
+        speedEma = 0.0
         val token = com.droiddeck.launcher.core.Downloader.Cancellation()
         cancelToken = token
         Thread({
@@ -223,7 +260,10 @@ class DesktopOnlyActivity : ComponentActivity() {
                     if (problem == null) runOnUiThread { wzRuntimeDone = true }
                 }
                 if (problem == null && !DesktopCatalog.desktopInstalled(this)) {
-                    runOnUiThread { wzStep = "desktop"; wzPercent = -1 }
+                    runOnUiThread {
+                        wzStep = "desktop"; wzPercent = -1; wzDownloaded = 0L; wzSpeed = 0L
+                        sampleTime = 0L; sampleBytes = 0L; speedEma = 0.0
+                    }
                     problem = DesktopCatalog.install(this, DesktopCatalog.desktopEntry(this), token, listenerFor())
                     cancelled = token.getAsBoolean()
                     if (problem == null) runOnUiThread { wzDesktopDone = true }
@@ -324,11 +364,19 @@ private fun DesktopOnlyScreen(
 private fun formatGb(bytes: Long): String =
     String.format(java.util.Locale.US, "%.1f GB", bytes / 1_073_741_824.0)
 
+private fun formatBytes(bytes: Long): String = when {
+    bytes < 1_024L -> "$bytes B"
+    bytes < 1_048_576L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
+    bytes < 1_073_741_824L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    else -> String.format(java.util.Locale.US, "%.2f GB", bytes / 1_073_741_824.0)
+}
+
 @Composable
 private fun DesktopWizardScreen(
     phase: WzPhase, stage: String, percent: Int, step: String, error: String?,
     runtimeSize: Long, desktopSize: Long, freeBytes: Long, online: Boolean,
     runtimeDone: Boolean, desktopDone: Boolean, cancelling: Boolean,
+    downloading: Boolean, downloadedBytes: Long, totalBytes: Long, speedBytes: Long,
     onInstall: () -> Unit, onCancelInstall: () -> Unit, onRetry: () -> Unit,
     onOpenDesktop: () -> Unit, onClose: () -> Unit,
 ) {
@@ -424,6 +472,13 @@ private fun DesktopWizardScreen(
                         modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
                     )
                     Text("$percent%", color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(top = 8.dp))
+                    if (downloading && totalBytes > 0) {
+                        Text(
+                            stringResource(R.string.wizard_download_status, formatBytes(downloadedBytes), formatBytes(totalBytes), formatBytes(speedBytes)),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
                 } else {
                     androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
                 }

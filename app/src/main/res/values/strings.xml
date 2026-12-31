@@ -5602,5 +5602,6 @@
     <string name="linux_file_mismatch">The file does not match the expected checksum. Pick the original downloaded file.</string>
     <string name="linux_creating_backup">Creating backup…</string>
     <string name="linux_restoring_backup">Restoring backup…</string>
+    <string name="wizard_download_status">%1$s of %2$s · %3$s/s</string>
     <string name="linux_installing_file">Installing from file…</string>
 </resources>
