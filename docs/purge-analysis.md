@@ -92,3 +92,83 @@ wayland/gpuload según sesión. Sin syncthing: −39 MB y −minutos de build Go
    (si no se usa), y por último la cirugía del frontend (`FrontEndActivity`,
    `stores/`, páginas de tienda en `ui/`) separando widgets compartidos.
 4. Re-medir: tiempo de `compileDebugKotlin` en frío y tamaño del APK antes/después.
+
+## Segunda ronda (medido 2026-12-31)
+
+Ya purgado en la primera ronda: assets Xbox/Comet/VR/msitools/esync/FEX-x86/
+steam-startup/xcloud (−89 MB en `assets/linuxfs`: 106 MB → 27 MB).
+
+### Recursos y strings
+
+- `res/values/strings.xml`: 5552 líneas (+5422 en `values-es`). Hay
+  **decenas de locales** de ~600 KB cada uno (hi, th, el, bg, ru, uk, ar, ja…):
+  son varios MB de APK y tiempo de `aapt`/link, y la gran mayoría de strings
+  son de features que LinuxDesk no muestra (tiendas, VR, Proton).
+  **Propuesta**: quedarse con `values` + `values-es`, borrar el resto
+  (`values-*/strings.xml`) y luego purgar strings sin referencias
+  (con control de lint `UnusedResources` como red de seguridad).
+
+### Auto-actualización — corregir antes de distribuir
+
+- `update/AppUpdates.kt` lee el catálogo de CI desde
+  `raw.githubusercontent.com/$CI_REPO/$UPDATE_CATALOG_BRANCH/catalog.json`
+  (repo de DroidDeck). Tal cual está, LinuxDesk se ofrecería actualizarse…
+  ¡a builds de DroidDeck! **Hay que quitar el chequeo de updates o
+  re-apuntarlo a un catálogo propio.** Prioridad alta, aunque hoy la UI que
+  lo muestra es el frontend inalcanzable.
+
+### VR / XR (cirugía media)
+
+- Módulo Gradle `:xr-core` (`settings.gradle` lo incluye siempre;
+  `app/build.gradle` depende de él), `cpp/questxr` y `cpp/viture` en CMake,
+  paquete Kotlin `glasses/`, headers `headpose_shm.h`/`spatialpose_shm.h`
+  en `waylandcomp`, y el pack `tracking` (OpenCV/MediaPipe de las
+  **LIBS empaquetadas**: hand-tracking para VR).
+  Quitarlo = sacar el include/deps y las referencias desde `SessionActivity`.
+
+### `tools/` que aún sobran
+
+| Ruta | Tamaño | Veredicto |
+|---|---|---|
+| `tools/fex` | 1,1 MB | FEX (emulación x86/Steam): fuera |
+| `tools/dxvk` | 188 KB | DXVK para Proton: fuera (quitar también de `SOURCE_PATHS`) |
+| `tools/xcloud-player` | 200 KB | xCloud: fuera |
+| `tools/bionic-runtime` | 960 KB | Pack Bionic: fuera (ya sin workflow) |
+| `tools/packs` | 3,9 MB | Add-on packs (emuladores): el build aún los genera a `app/build/packs`; fuera junto con ese paso |
+| `tools/components/prepare.py` | 156 KB | Recetas de packs Xbox/Comet/Butler/Epic/Rockstar/Ubisoft/DiRT/Machlator/Tegra: el job `components` de CI aún los compila aunque el manifiesto ya no los exige; recortar recetas = menos minutos de CI |
+| `tools/syncthing` | 30 MB | Solo si se conserva Sync (ver abajo) |
+
+### `jniLibs` (55 MB en total)
+
+- `libsyncthingnative.so` (39 MB): la decisión Sync sigue pendiente.
+  Quitarla exige sacar `sync/` y la pestaña/paneles de sincronización.
+- Tegra (`libdroiddeck_tegra_*.so`, ~9 MB con virgl server): solo si no se
+  apunta a dispositivos Tegra. Ojo: `runtime_inputs` marca las tres como
+  opcionales (si existe una, deben existir las tres).
+- El resto (proot, pulseaudio, virglrenderer, epoxy, sndfile) es núcleo.
+
+### Nativo (`cpp/`)
+
+- `cpp/framegen` (1,3 MB): LSFG/frame-gen de juegos. La configuración de
+  sesión lo expone; en escritorio puro sobra, pero quitarlo toca ajustes
+  de sesión. Decisión menor.
+- `cpp/shaders` (1,6 MB): filtros de escalado de sesión. **Queda**.
+- `cpp/questxr`, `cpp/viture`: fuera con VR (arriba).
+
+### Dentro de `SessionActivity` (9287 líneas, tercera ronda)
+
+Es el archivo más grande y mezcla la sesión de escritorio con paneles
+heredados del Gaming Mode: overlay estilo Steam, Decky/plugins,
+Remote Play, logros, capturas. Recortarlo es la mayor ganancia de
+compilación que queda, pero es cirugía fina (el cajón de sesión del
+escritorio comparte código con esos paneles). Hacerlo por pasos,
+compilando entre cada uno, nunca en un solo borrado.
+
+### Menores
+
+- `artwork/` (banners SVG del README original): fuera, el README ya no
+  lleva imágenes.
+- `external/MaliBridge` (28 MB vendorizado): solo hace falta en dispositivos
+  Mali; se puede dejar (fuente) — no va en el APK, no cuesta tiempo de build.
+- `docs/` upstream (guías de dispositivos, previews): no cuesta build; queda
+  como referencia o se poda al final.
