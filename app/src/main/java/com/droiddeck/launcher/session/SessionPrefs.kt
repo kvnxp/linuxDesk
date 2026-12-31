@@ -1364,6 +1364,12 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("paceCores", on).apply()
     }
 
+    fun keepInstallArchives(context: Context): Boolean = prefs(context).getBoolean("keepInstallArchives", false)
+
+    fun setKeepInstallArchives(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("keepInstallArchives", on).apply()
+    }
+
     fun gamescopeRealtime(context: Context): Boolean = prefs(context).getBoolean("gamescopeRealtime", false)
 
     fun setGamescopeRealtime(context: Context, on: Boolean) {

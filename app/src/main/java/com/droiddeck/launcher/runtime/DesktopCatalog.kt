@@ -7,6 +7,7 @@ import com.droiddeck.launcher.BuildConfig
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.FileUtils
+import com.droiddeck.launcher.session.SessionPrefs
 import org.json.JSONObject
 import java.io.File
 
@@ -246,6 +247,7 @@ object DesktopCatalog {
             FileUtils.writeString(marker(context, entry.id), entry.version)
             check(installed(context, entry.id) == entry.version) { "Could not finish package installation" }
             check(!journal.exists() || journal.delete()) { "Could not finish package installation" }
+            if (SessionPrefs.keepInstallArchives(context)) LinuxArchives.keepDesktopCopy(context, download, entry.version)
             keepDownload = false
             return null
         } catch (e: Exception) {

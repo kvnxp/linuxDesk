@@ -532,7 +532,9 @@ public final class LinuxRuntimeInstaller {
             discard(old, null);
             try { com.droiddeck.launcher.session.SessionFiles.INSTANCE.stage(context, root, false); }
             catch (Exception e) { Log.w(TAG, "could not stage the session files into the new runtime", e); }
-            return LinuxRuntime.isInstalled(context) || fail("The runtime is incomplete after unpacking", null);
+            if (!LinuxRuntime.isInstalled(context)) return fail("The runtime is incomplete after unpacking", null);
+            if (SessionPrefs.INSTANCE.keepInstallArchives(context)) LinuxArchives.keepRuntimeCopy(context, archive);
+            return true;
         } catch (Exception e) {
             Log.e(TAG, "install", e);
             return fail("Install stopped", e.toString());
