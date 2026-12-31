@@ -1,7 +1,6 @@
 package com.droiddeck.launcher
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -78,6 +77,21 @@ import com.droiddeck.launcher.ui.DeveloperTools
 import com.droiddeck.launcher.ui.AgentPet
 import com.droiddeck.launcher.ui.DeviceReservation
 import com.droiddeck.launcher.ui.ResetSettingsDialog
+import com.droiddeck.launcher.ui.FrontEndState
+import com.droiddeck.launcher.ui.FrontEndActions
+import com.droiddeck.launcher.ui.StorageTabPage
+import com.droiddeck.launcher.ui.railLabelIcon
+import com.droiddeck.launcher.files.FilesPage
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -122,7 +136,7 @@ class DesktopOnlyActivity : ComponentActivity() {
     @Volatile private var speedEma = 0.0
     @Volatile private var installRunning = false
     @Volatile private var cancelToken: com.droiddeck.launcher.core.Downloader.Cancellation? = null
-    private var showStorage by mutableStateOf(false)
+    private var homePage by mutableStateOf<String?>(null)
     private val driversMenu by lazy { DriverMenus(this, Handler(android.os.Looper.getMainLooper())) }
     private val pickLinuxDriver = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == RESULT_OK) com.droiddeck.launcher.files.InAppFilePicker.pickedUri(r.data)?.let { driversMenu.importDriver(it, linux = true) }
@@ -167,17 +181,27 @@ class DesktopOnlyActivity : ComponentActivity() {
                         onOpenDesktop = { openDesktop() },
                         onClose = { showWizard = false; refreshStatus() },
                     )
+                } else if (homePage == "more") {
+                    MoreGridPage(onOpen = { homePage = it }, onBack = { homePage = null })
+                } else if (homePage == "storage") {
+                    Column(Modifier.fillMaxSize()) {
+                        TextButton(onClick = { homePage = "more" }) { Text(stringResource(R.string.common_back)) }
+                        StorageTabPage(remember { storageStubState(this@DesktopOnlyActivity) }, remember { storageStubActions() }, Modifier.weight(1f))
+                    }
+                } else if (homePage == "files") {
+                    Column(Modifier.fillMaxSize()) {
+                        TextButton(onClick = { homePage = "more" }) { Text(stringResource(R.string.common_back)) }
+                        FilesPage(onAddGame = {}, modifier = Modifier.weight(1f))
+                    }
                 } else {
                     DesktopOnlyScreen(
                         runtimeInstalled = runtimeInstalled, desktopInstalled = desktopInstalled,
                         desktopInterrupted = desktopInterrupted,
                         onPrimary = { if (runtimeInstalled && desktopInstalled) openDesktop() else openWizard() },
                         onSettings = { showSettings = true },
-                        onStorage = { showStorage = true },
-                        onFiles = { openFiles() },
+                        onMore = { homePage = "more" },
                     )
                 }
-                if (showStorage) StorageDialog { showStorage = false }
             }
         }
     }
@@ -294,16 +318,6 @@ class DesktopOnlyActivity : ComponentActivity() {
         }, "clear-logs").start()
     }
 
-    private fun openFiles() {
-        val attempts = listOf(
-            packageManager.getLaunchIntentForPackage("com.google.android.documentsui"),
-            Intent(Intent.ACTION_VIEW).apply { data = Uri.parse("content://com.android.externalstorage.documents/root/primary") },
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER),
-        )
-        for (intent in attempts) {
-            if (intent != null && runCatching { startActivity(intent) }.isSuccess) return
-        }
-    }
 
     private fun openDesktop() {
         startActivity(
@@ -470,7 +484,7 @@ private fun StatusRow(label: String, state: String, ok: Boolean) {
 @Composable
 private fun DesktopOnlyScreen(
     runtimeInstalled: Boolean, desktopInstalled: Boolean, desktopInterrupted: Boolean,
-    onPrimary: () -> Unit, onSettings: () -> Unit, onStorage: () -> Unit, onFiles: () -> Unit,
+    onPrimary: () -> Unit, onSettings: () -> Unit, onMore: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -508,17 +522,8 @@ private fun DesktopOnlyScreen(
         OutlinedButton(onClick = onSettings, modifier = Modifier.padding(top = 12.dp)) {
             Text(stringResource(R.string.rail_setup))
         }
-        var showMore by remember { mutableStateOf(false) }
-        OutlinedButton(onClick = { showMore = !showMore }, modifier = Modifier.padding(top = 12.dp)) {
-            Text(stringResource(R.string.home_more_options))
-        }
-        if (showMore) {
-            OutlinedButton(onClick = onStorage, modifier = Modifier.padding(top = 12.dp)) {
-                Text(stringResource(R.string.home_storage))
-            }
-            OutlinedButton(onClick = onFiles, modifier = Modifier.padding(top = 12.dp)) {
-                Text(stringResource(R.string.home_files))
-            }
+        OutlinedButton(onClick = onMore, modifier = Modifier.padding(top = 12.dp)) {
+            Text(stringResource(R.string.rail_more))
         }
     }
 }
@@ -537,45 +542,56 @@ private fun resetDesktopSettings(context: android.content.Context, gameProfiles:
     }, "reset-settings").start()
 }
 
-private fun folderSizeBytes(dir: java.io.File): Long =
-    dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-
 @Composable
-private fun StorageDialog(onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val runtimeLabel = stringResource(R.string.storage_runtime)
-    val archivesLabel = stringResource(R.string.storage_archives)
-    val cacheLabel = stringResource(R.string.storage_cache)
-    val totalLabel = stringResource(R.string.storage_total)
-    var rows by remember { mutableStateOf<List<Pair<String, Long>>?>(null) }
-    LaunchedEffect(Unit) {
-        rows = withContext(Dispatchers.IO) {
-            val runtime = runCatching { folderSizeBytes(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)) }.getOrDefault(0L)
-            val archives = runCatching { folderSizeBytes(com.droiddeck.launcher.runtime.LinuxArchives.storageRoot(context)) }.getOrDefault(0L)
-            val cache = runCatching { folderSizeBytes(context.cacheDir) }.getOrDefault(0L)
-            listOf(runtimeLabel to runtime, archivesLabel to archives, cacheLabel to cache, totalLabel to runtime + archives + cache)
-        }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.storage_title)) },
-        text = {
-            Column {
-                val current = rows
-                if (current == null) Text(stringResource(R.string.storage_computing))
-                else current.forEach { (label, bytes) ->
-                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(label)
-                        Text(formatBytes(bytes))
+private fun MoreGridPage(onOpen: (String) -> Unit, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
+        TextButton(onClick = onBack) { Text(stringResource(R.string.common_back)) }
+        Text(stringResource(R.string.rail_more), style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val gap = 12.dp
+            val columns = ((maxWidth + gap) / (160.dp + gap)).toInt().coerceIn(2, 5)
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                listOf("storage", "files").chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        row.forEach { key ->
+                            val (label, icon) = railLabelIcon(key)
+                            val shape = RoundedCornerShape(18.dp)
+                            Box(
+                                Modifier.weight(1f).clip(shape).background(MaterialTheme.colorScheme.surface)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+                                    .clickable { onOpen(key) }.padding(20.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(icon, contentDescription = null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurface)
+                                    Text(stringResource(label), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+                                }
+                            }
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
-        },
-    )
+        }
+    }
 }
+
+private fun storageStubState(context: android.content.Context): FrontEndState = FrontEndState(
+    installed = null, ready = false, available = null, busy = false, stage = "", percent = -1,
+    desktopInstalled = DesktopCatalog.desktopInstalled(context),
+    offlineAccount = null, frameGenLabel = "", romsDir = null,
+    logsEnabled = SessionPrefs.logsEnabled(context),
+    steamGames = emptyList(), emulators = emptyList(), running = null,
+)
+
+private fun storageStubActions(): FrontEndActions = FrontEndActions(
+    onPlay = {}, onPlayDesktopUi = {}, onSteamGame = { _ -> }, onDesktop = {}, onEmulator = { _ -> },
+    onRom = { _ -> }, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
+    onInstallPackage = { _ -> }, onRemovePackage = { _ -> }, onRuntime = {},
+    onFrameGenPick = { _ -> }, onProtons = {}, onComponents = { _ -> }, onPerformance = {},
+    onRoms = {}, onFiles = {}, onLogs = {}, onSetPhantomProcessLimit = { _, _ -> },
+)
 
 private fun formatGb(bytes: Long): String =
     String.format(java.util.Locale.US, "%.1f GB", bytes / 1_073_741_824.0)
