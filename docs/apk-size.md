@@ -75,3 +75,15 @@ Sin packs no usados ni Syncthing: ~213 → **~105 MB** (debug).
 En release con R8 y strip: **~60–75 MB**. El piso real lo fijan
 linuxfs (54 MB sin comprimir, gran parte necesaria) + dex del código
 que quede tras la purga.
+
+## Aplicado (2026-12-31, commit posterior)
+
+- `assets/packs`: tracking, xbox, butler, machlator y comet ya no se
+  empaquetan (staging local limitado a proot, directaudio, powervr y los
+  packs de tiendas menores). El código queda, pero inactivo/sin asset.
+- `libjingle_peerconnection_so.so` (WebRTC) y `libopenxr_loader.so`
+  excluidos del APK (`packaging.jniLibs.excludes`).
+- **VirGL se queda**: `libvirgl_render_server.so` es el servidor de
+  render de Venus para Mali, no la ruta Tegra.
+- Extra: el empaquetado incremental dejaba ~76 MB de huecos en el zip;
+  un empaquetado limpio del mismo contenido pesa 147 MB en vez de 223 MB.

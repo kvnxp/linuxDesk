@@ -240,7 +240,7 @@ android {
             useLegacyPackaging = true
             keepDebugSymbols += ['**/libdroiddeck_tegra_*.so']
             pickFirsts += ['**/libtermux.so']
-            excludes += ['**/libproot.so', '**/libopencv_java4.so', '**/libmediapipe_tasks_jni.so']
+            excludes += ['**/libproot.so', '**/libopencv_java4.so', '**/libmediapipe_tasks_jni.so', '**/libopenxr_loader.so', '**/libjingle_peerconnection_so.so']
         }
     }
 
@@ -354,7 +354,7 @@ tasks.named('preBuild').configure { dependsOn(stageGogNotices) }
 
 if (!ciBuild) {
     def stageLocalPacks = tasks.register('stageLocalPacks', Sync) {
-        from(layout.buildDirectory.dir('packs')) { include '*.tar.zst' }
+        from(layout.buildDirectory.dir('packs')) { include 'proot.tar.zst', 'directaudio.tar.zst', 'powervr.tar.zst', 'ubisoft.tar.zst', 'rockstar.tar.zst', 'dirt.tar.zst', 'epic.tar.zst', 'upscale.tar.zst' }
         into(layout.buildDirectory.dir('localPackAssets/packs'))
     }
     android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('localPackAssets'))
