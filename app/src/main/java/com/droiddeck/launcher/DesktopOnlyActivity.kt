@@ -70,6 +70,9 @@ import com.droiddeck.launcher.ui.GpuDriversBody
 import com.droiddeck.launcher.ui.GpuDriversState
 import com.droiddeck.launcher.ui.SheetTab
 import com.droiddeck.launcher.ui.LinkRow
+import com.droiddeck.launcher.ui.DriverPage
+import com.droiddeck.launcher.ui.SLOT_RUNTIME
+import kotlinx.coroutines.delay
 import com.droiddeck.launcher.ui.ActionRow
 import com.droiddeck.launcher.ui.SecondaryButton
 import com.droiddeck.launcher.ui.DevPreview
@@ -209,6 +212,7 @@ class DesktopOnlyActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatus()
+        driversMenu.checkOnOpen()
     }
 
     private fun refreshStatus() {
@@ -1049,17 +1053,27 @@ private fun DesktopSettingsScreen(
     var gpuRefresh by remember { mutableStateOf(0) }
     val gpuFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     var showDrivers by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(tab, gpuRefresh, showDrivers) {
+    var driverSlot by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(tab, gpuRefresh, showDrivers, driverSlot) {
         if (tab == SheetTab.DISPLAY || showDrivers) {
+            withContext(Dispatchers.IO) { runCatching { drivers.checkOnOpen() } }
             gpuState = withContext(Dispatchers.IO) { runCatching { drivers.state() }.getOrNull() }
             gpuDrivers = runCatching { drivers.summary() }.getOrNull()
+            var guard = 0
+            while (guard++ < 40) {
+                val current = gpuState
+                val rows = current?.linuxDownloads.orEmpty() + current?.androidDownloads.orEmpty()
+                if (current?.checking != true && rows.none { it.progress != null }) break
+                delay(1500)
+                gpuState = withContext(Dispatchers.IO) { runCatching { drivers.state() }.getOrNull() }
+            }
         }
     }
     val gpuActions = GpuDriversActions(
         onAuto = { on -> drivers.setMode(on); gpuRefresh++ },
         onPair = { key -> drivers.selectPair(key); gpuRefresh++ },
         onPairUpdate = { key -> drivers.updatePair(key); gpuRefresh++ },
-        onRefresh = { gpuRefresh++ },
+        onRefresh = { if (drivers.mode == SessionPrefs.GPU_DRIVERS_AUTO) drivers.ensureAuto(force = true) else drivers.checkLatestTurnip(); gpuRefresh++ },
         onSelectLinux = { id -> drivers.selectDriver(id, linux = true); gpuRefresh++ },
         onSelectAndroid = { id -> drivers.selectDriver(id, linux = false); gpuRefresh++ },
         onRemoveLinux = { id -> drivers.deleteDriver(id, linux = true); gpuRefresh++ },
@@ -1134,11 +1148,31 @@ private fun DesktopSettingsScreen(
             )
         }
         if (showDrivers) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                TextButton(onClick = { showDrivers = false }) { Text(stringResource(R.string.common_back)) }
-                val gpu = gpuState
-                if (gpu == null) Text(stringResource(R.string.storage_computing), modifier = Modifier.padding(16.dp))
-                else GpuDriversBody(gpu, gpuActions, true, gpuFocus, emptyMap(), onOpenSlot = { _, _ -> })
+            val gpu = gpuState
+            val slot = driverSlot
+            if (slot != null && gpu != null) {
+                if (slot == SLOT_RUNTIME) DriverPage(
+                    title = stringResource(R.string.comp_runtime_driver), hint = stringResource(R.string.comp_runtime_driver_hint),
+                    rows = gpu.linuxRows, selected = gpu.linuxSelected, downloads = gpu.linuxDownloads,
+                    status = gpu.releaseStatus, checking = gpu.checking, checkedAt = gpu.checkedAt, importLabel = stringResource(R.string.comp_import_turnip), canRestore = false,
+                    onSelect = gpuActions.onSelectLinux, onDelete = gpuActions.onRemoveLinux, onRefresh = gpuActions.onRefresh,
+                    onDownload = gpuActions.onDownloadDriver, onImport = gpuActions.onImportLinux, onRestore = {}, onBack = { driverSlot = null },
+                )
+                else DriverPage(
+                    title = stringResource(R.string.comp_display_driver), hint = stringResource(R.string.comp_display_driver_hint),
+                    rows = gpu.androidRows, selected = gpu.androidSelected, downloads = gpu.androidDownloads,
+                    status = gpu.releaseStatus, checking = gpu.checking, checkedAt = gpu.checkedAt, importLabel = stringResource(R.string.comp_import_adrenotools),
+                    canRestore = gpu.canRestoreBundled,
+                    onSelect = gpuActions.onSelectAndroid, onDelete = gpuActions.onRemoveAndroid, onRefresh = gpuActions.onRefresh,
+                    onDownload = gpuActions.onDownloadDriver, onImport = gpuActions.onImportAndroid, onRestore = gpuActions.onRestoreBundled,
+                    onBack = { driverSlot = null },
+                )
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    TextButton(onClick = { showDrivers = false }) { Text(stringResource(R.string.common_back)) }
+                    if (gpu == null) Text(stringResource(R.string.storage_computing), modifier = Modifier.padding(16.dp))
+                    else GpuDriversBody(gpu, gpuActions, true, gpuFocus, emptyMap(), onOpenSlot = { key, _ -> driverSlot = key })
+                }
             }
         } else {
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
