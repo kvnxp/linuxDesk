@@ -1,0 +1,20 @@
+name: Pick runner
+
+on:
+  workflow_call:
+    secrets:
+      RUNNER_STATUS_TOKEN:
+        required: false
+    outputs:
+      labels:
+        description: JSON array of runner labels for runs-on
+        value: ${{ jobs.pick.outputs.labels }}
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      labels: ${{ steps.pick.outputs.labels }}
+    steps:
+      - id: pick
+        run: echo 'labels=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
