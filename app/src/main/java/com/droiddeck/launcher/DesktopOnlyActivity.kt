@@ -96,6 +96,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -475,7 +477,7 @@ class DesktopOnlyActivity : ComponentActivity() {
 @Composable
 private fun StatusRow(label: String, state: String, ok: Boolean) {
     Row(
-        modifier = Modifier.padding(top = 12.dp).fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(label, color = MaterialTheme.colorScheme.onBackground)
@@ -493,16 +495,21 @@ private fun DesktopOnlyScreen(
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("LinuxDesk", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
-        Column(modifier = Modifier.fillMaxWidth().padding(top = 24.dp)) {
+        val cardShape = RoundedCornerShape(16.dp)
+        Column(
+            Modifier.fillMaxWidth().clip(cardShape).background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, cardShape).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             StatusRow(
                 stringResource(R.string.home_linux_row),
                 stringResource(if (runtimeInstalled) R.string.status_installed else R.string.status_not_installed),
                 runtimeInstalled,
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             StatusRow(
                 stringResource(R.string.home_desktop_row),
                 stringResource(
@@ -521,13 +528,13 @@ private fun DesktopOnlyScreen(
             !runtimeInstalled -> stringResource(R.string.home_install_all)
             else -> stringResource(R.string.home_install_desktop)
         }
-        Button(onClick = onPrimary, modifier = Modifier.padding(top = 24.dp)) {
+        Button(onClick = onPrimary, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text(primary)
         }
-        OutlinedButton(onClick = onSettings, modifier = Modifier.padding(top = 12.dp)) {
+        OutlinedButton(onClick = onSettings, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text(stringResource(R.string.rail_setup))
         }
-        OutlinedButton(onClick = onMore, modifier = Modifier.padding(top = 12.dp)) {
+        OutlinedButton(onClick = onMore, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text(stringResource(R.string.rail_more))
         }
     }
@@ -1119,6 +1126,7 @@ private fun DesktopSettingsScreen(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
       CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth)) {
     Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+        if (!showDrivers) {
         TextButton(onClick = onBack) {
             Text(stringResource(R.string.common_back))
         }
@@ -1149,6 +1157,7 @@ private fun DesktopSettingsScreen(
                 label = { Text(stringResource(R.string.settings_developer)) },
             )
         }
+        }
         if (showDrivers) {
             val gpu = gpuState
             val slot = driverSlot
@@ -1171,7 +1180,7 @@ private fun DesktopSettingsScreen(
                 )
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    TextButton(onClick = { showDrivers = false }) { Text(stringResource(R.string.common_back)) }
+                    TextButton(onClick = { showDrivers = false }, modifier = Modifier.padding(start = 8.dp)) { Text(stringResource(R.string.common_back)) }
                     if (gpu == null) Text(stringResource(R.string.storage_computing), modifier = Modifier.padding(16.dp))
                     else GpuDriversBody(gpu, gpuActions, true, gpuFocus, gpuSlotFocus, onOpenSlot = { key, _ -> driverSlot = key })
                 }

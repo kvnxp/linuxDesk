@@ -485,7 +485,7 @@ private fun PairBody(gpu: GpuDriversState, actions: GpuDriversActions) {
         )
         // A rebuilt open non-Adreno pair (same release, newer build) is updated in place.
         PairRows(rows, gpu.busy, gpu.percent) { p -> if (p.update != null) actions.onPairUpdate(p.key) else if (!p.active) actions.onPair(p.key) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (gpu.pairs.any { !it.suits }) FocusText(stringResource(if (showAll) R.string.gpu_hide_other else R.string.gpu_show_other), pal.signal) { showAll = !showAll }
             FocusText(stringResource(R.string.comp_import_zip), pal.signal, onClick = actions.onImportZip)
         }
