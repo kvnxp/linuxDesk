@@ -1,6 +1,7 @@
 package com.droiddeck.launcher
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -65,6 +66,12 @@ import com.droiddeck.launcher.ui.LocalNarrowPane
 import com.droiddeck.launcher.ui.ModeSettingsActions
 import com.droiddeck.launcher.ui.ModeSheetRows
 import com.droiddeck.launcher.ui.MultiRow
+import com.droiddeck.launcher.ui.GpuDriversActions
+import com.droiddeck.launcher.ui.GpuDriversBody
+import com.droiddeck.launcher.ui.GpuDriversState
+import com.droiddeck.launcher.ui.SheetTab
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.droiddeck.launcher.ui.NarrowPaneWidth
 import com.droiddeck.launcher.ui.SettingsGroup
 import com.droiddeck.launcher.ui.SettingsRow
@@ -104,6 +111,17 @@ class DesktopOnlyActivity : ComponentActivity() {
     @Volatile private var speedEma = 0.0
     @Volatile private var installRunning = false
     @Volatile private var cancelToken: com.droiddeck.launcher.core.Downloader.Cancellation? = null
+    private var showStorage by mutableStateOf(false)
+    private val driversMenu by lazy { DriverMenus(this, Handler(android.os.Looper.getMainLooper())) }
+    private val pickLinuxDriver = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == RESULT_OK) com.droiddeck.launcher.files.InAppFilePicker.pickedUri(r.data)?.let { driversMenu.importDriver(it, linux = true) }
+    }
+    private val pickAndroidDriver = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == RESULT_OK) com.droiddeck.launcher.files.InAppFilePicker.pickedUri(r.data)?.let { driversMenu.importDriver(it, linux = false) }
+    }
+    private val pickAnyDriver = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == RESULT_OK) com.droiddeck.launcher.files.InAppFilePicker.pickedUri(r.data)?.let { driversMenu.importDriver(it, linux = null) }
+    }
 
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(newBase)
@@ -112,11 +130,12 @@ class DesktopOnlyActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = SessionPrefs.orientation(this)
         refreshStatus()
         setContent {
             DroidDeckTheme {
                 if (showSettings) {
-                    DesktopSettingsScreen(onBack = { showSettings = false })
+                    DesktopSettingsScreen(onBack = { showSettings = false }, drivers = driversMenu, pickLinuxDriver = pickLinuxDriver, pickAndroidDriver = pickAndroidDriver, pickAnyDriver = pickAnyDriver)
                 } else if (showWizard) {
                     DesktopWizardScreen(
                         phase = wzPhase, stage = wzStage, percent = wzPercent, step = wzStep, error = wzError,
@@ -137,8 +156,11 @@ class DesktopOnlyActivity : ComponentActivity() {
                         desktopInterrupted = desktopInterrupted,
                         onPrimary = { if (runtimeInstalled && desktopInstalled) openDesktop() else openWizard() },
                         onSettings = { showSettings = true },
+                        onStorage = { showStorage = true },
+                        onFiles = { openFiles() },
                     )
                 }
+                if (showStorage) StorageDialog { showStorage = false }
             }
         }
     }
@@ -153,6 +175,17 @@ class DesktopOnlyActivity : ComponentActivity() {
         desktopInstalled = DesktopCatalog.desktopInstalled(this)
         desktopInterrupted = !desktopInstalled &&
             DesktopCatalog.interrupted(this).any { it.id == DesktopCatalog.DESKTOP_ID }
+    }
+
+    private fun openFiles() {
+        val attempts = listOf(
+            packageManager.getLaunchIntentForPackage("com.google.android.documentsui"),
+            Intent(Intent.ACTION_VIEW).apply { data = Uri.parse("content://com.android.externalstorage.documents/root/primary") },
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER),
+        )
+        for (intent in attempts) {
+            if (intent != null && runCatching { startActivity(intent) }.isSuccess) return
+        }
     }
 
     private fun openDesktop() {
@@ -320,7 +353,7 @@ private fun StatusRow(label: String, state: String, ok: Boolean) {
 @Composable
 private fun DesktopOnlyScreen(
     runtimeInstalled: Boolean, desktopInstalled: Boolean, desktopInterrupted: Boolean,
-    onPrimary: () -> Unit, onSettings: () -> Unit,
+    onPrimary: () -> Unit, onSettings: () -> Unit, onStorage: () -> Unit, onFiles: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -358,7 +391,59 @@ private fun DesktopOnlyScreen(
         OutlinedButton(onClick = onSettings, modifier = Modifier.padding(top = 12.dp)) {
             Text(stringResource(R.string.rail_setup))
         }
+        var showMore by remember { mutableStateOf(false) }
+        OutlinedButton(onClick = { showMore = !showMore }, modifier = Modifier.padding(top = 12.dp)) {
+            Text(stringResource(R.string.home_more_options))
+        }
+        if (showMore) {
+            OutlinedButton(onClick = onStorage, modifier = Modifier.padding(top = 12.dp)) {
+                Text(stringResource(R.string.home_storage))
+            }
+            OutlinedButton(onClick = onFiles, modifier = Modifier.padding(top = 12.dp)) {
+                Text(stringResource(R.string.home_files))
+            }
+        }
     }
+}
+
+private fun folderSizeBytes(dir: java.io.File): Long =
+    dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+@Composable
+private fun StorageDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val runtimeLabel = stringResource(R.string.storage_runtime)
+    val archivesLabel = stringResource(R.string.storage_archives)
+    val cacheLabel = stringResource(R.string.storage_cache)
+    val totalLabel = stringResource(R.string.storage_total)
+    var rows by remember { mutableStateOf<List<Pair<String, Long>>?>(null) }
+    LaunchedEffect(Unit) {
+        rows = withContext(Dispatchers.IO) {
+            val runtime = runCatching { folderSizeBytes(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)) }.getOrDefault(0L)
+            val archives = runCatching { folderSizeBytes(com.droiddeck.launcher.runtime.LinuxArchives.storageRoot(context)) }.getOrDefault(0L)
+            val cache = runCatching { folderSizeBytes(context.cacheDir) }.getOrDefault(0L)
+            listOf(runtimeLabel to runtime, archivesLabel to archives, cacheLabel to cache, totalLabel to runtime + archives + cache)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.storage_title)) },
+        text = {
+            Column {
+                val current = rows
+                if (current == null) Text(stringResource(R.string.storage_computing))
+                else current.forEach { (label, bytes) ->
+                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(label)
+                        Text(formatBytes(bytes))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
+        },
+    )
 }
 
 private fun formatGb(bytes: Long): String =
@@ -756,7 +841,12 @@ private const val PERF_TAB = "desktop-performance"
 private const val LINUX_TAB = "desktop-linux"
 
 @Composable
-private fun DesktopSettingsScreen(onBack: () -> Unit) {
+private fun DesktopSettingsScreen(
+    onBack: () -> Unit, drivers: DriverMenus,
+    pickLinuxDriver: androidx.activity.result.ActivityResultLauncher<Intent>,
+    pickAndroidDriver: androidx.activity.result.ActivityResultLauncher<Intent>,
+    pickAnyDriver: androidx.activity.result.ActivityResultLauncher<Intent>,
+) {
     val context = LocalContext.current
     val mode = SessionService.MODE_DESKTOP
     var tab by rememberSaveable { mutableStateOf(modeSheetTabs(steam = false).first()) }
@@ -772,6 +862,7 @@ private fun DesktopSettingsScreen(onBack: () -> Unit) {
     var upscaleSharpness by remember { mutableIntStateOf(SessionPrefs.upscaleSharpness(context)) }
     var upscaleFrameGenOrder by remember { mutableIntStateOf(SessionPrefs.upscaleFrameGenOrder(context)) }
     var touchMode by remember { mutableStateOf(SessionPrefs.touchMode(context)) }
+    var orientation by remember { mutableStateOf(SessionPrefs.orientation(context)) }
     var pen by remember { mutableStateOf(SessionPrefs.pen(context).takeIf { SessionPrefs.penSeen(context) }) }
     var suspendPolicy by remember { mutableStateOf(SessionPrefs.suspendPolicy(context, mode)) }
     var adaptiveDelay by remember { mutableIntStateOf(SessionPrefs.adaptiveSuspendDelaySeconds(context)) }
@@ -789,12 +880,37 @@ private fun DesktopSettingsScreen(onBack: () -> Unit) {
     val desktopInstalled = remember { DesktopCatalog.desktopInstalled(context) }
     var forceSsbs by remember { mutableStateOf(SessionPrefs.forceSsbs(context)) }
 
-    val drivers = remember { DriverMenus(context as android.app.Activity, Handler(Looper.getMainLooper())) }
     var gpuDrivers by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         runCatching { drivers.refreshPairs() }
         gpuDrivers = runCatching { drivers.summary() }.getOrNull()
     }
+    var gpuState by remember { mutableStateOf<GpuDriversState?>(null) }
+    var gpuRefresh by remember { mutableStateOf(0) }
+    val gpuFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(tab, gpuRefresh) {
+        if (tab == SheetTab.DISPLAY) {
+            gpuState = withContext(Dispatchers.IO) { runCatching { drivers.state() }.getOrNull() }
+            gpuDrivers = runCatching { drivers.summary() }.getOrNull()
+        }
+    }
+    val gpuActions = GpuDriversActions(
+        onAuto = { on -> drivers.setMode(on); gpuRefresh++ },
+        onPair = { key -> drivers.selectPair(key); gpuRefresh++ },
+        onPairUpdate = { key -> drivers.updatePair(key); gpuRefresh++ },
+        onRefresh = { gpuRefresh++ },
+        onSelectLinux = { id -> drivers.selectDriver(id, linux = true); gpuRefresh++ },
+        onSelectAndroid = { id -> drivers.selectDriver(id, linux = false); gpuRefresh++ },
+        onRemoveLinux = { id -> drivers.deleteDriver(id, linux = true); gpuRefresh++ },
+        onRemoveAndroid = { id -> drivers.deleteDriver(id, linux = false); gpuRefresh++ },
+        onDownloadDriver = { name -> drivers.downloadReleaseDriver(name); gpuRefresh++ },
+        onImportLinux = { pickLinuxDriver.launch(com.droiddeck.launcher.files.InAppFilePicker.buildIntent(context, listOf("zip"), context.getString(R.string.drivers_pick_linux))) },
+        onImportAndroid = { pickAndroidDriver.launch(com.droiddeck.launcher.files.InAppFilePicker.buildIntent(context, listOf("zip"), context.getString(R.string.drivers_pick_android))) },
+        onImportZip = { pickAnyDriver.launch(com.droiddeck.launcher.files.InAppFilePicker.buildIntent(context, listOf("zip"), context.getString(R.string.drivers_pick_any))) },
+        onRestoreBundled = { com.droiddeck.launcher.gpu.TurnipDriver(context).restoreBundled(); drivers.refreshDrivers(); gpuRefresh++ },
+        onMode = { m -> drivers.chooseMode(m); gpuRefresh++ },
+        onRestart = { drivers.restartApp() },
+    )
 
     val perfHost = rememberMenuHost()
     var gameCores by remember { mutableStateOf(CpuCores.parse(SessionPrefs.gameCpus(context)).ifEmpty { CpuCores.all.toSet() }) }
@@ -848,6 +964,11 @@ private fun DesktopSettingsScreen(onBack: () -> Unit) {
                 selected = tab == LINUX_TAB,
                 onClick = { tab = LINUX_TAB },
                 label = { Text(stringResource(R.string.linux_tab)) },
+            )
+            FilterChip(
+                selected = tab == SheetTab.DEVELOPER,
+                onClick = { tab = SheetTab.DEVELOPER },
+                label = { Text(stringResource(R.string.settings_developer)) },
             )
         }
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -951,6 +1072,19 @@ private fun DesktopSettingsScreen(onBack: () -> Unit) {
                 }
             } else if (tab == LINUX_TAB) {
                 LinuxSettingsSection()
+            } else if (tab == SheetTab.DEVELOPER) {
+                SettingsGroup(stringResource(R.string.settings_developer)) {
+                    SettingsRow(stringResource(R.string.dev_system_options), stringResource(R.string.dev_system_options_hint)) {
+                        Button(onClick = {
+                            val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                            if (runCatching { context.startActivity(intent) }.isFailure)
+                                context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
+                        }) { Text(stringResource(R.string.store_open)) }
+                    }
+                    SettingsRow(stringResource(R.string.dev_restart_app), null) {
+                        Button(onClick = { (context as? android.app.Activity)?.recreate() }) { Text(stringResource(R.string.store_open)) }
+                    }
+                }
             } else {
                 ModeSheetRows(
                     ModeSettings(
@@ -958,7 +1092,7 @@ private fun DesktopSettingsScreen(onBack: () -> Unit) {
                         panelSize = panel, hdr = hdrOn, hdrReason = hdrReason, hdrDisplay = hdrDisplay,
                         zeroCopy = zeroCopyOn, upscaler = upscaler, upscaleSharpness = upscaleSharpness,
                         upscaleFrameGenOrder = upscaleFrameGenOrder, frameGen = FrameGen.mode(context),
-                        gpuDrivers = gpuDrivers, touchMode = touchMode, pen = pen, suspendPolicy = suspendPolicy,
+                        gpuDrivers = gpuDrivers, orientation = orientation, touchMode = touchMode, pen = pen, suspendPolicy = suspendPolicy,
                         snapshotsOn = snapshotsOn, adaptiveDelay = adaptiveDelay, adaptiveLowMemory = adaptiveLowMemory,
                         diskSpill = diskSpill, pipSupported = SessionPipController.supported(context),
                         pipAutoEnter = pipAutoEnter, oscMode = null, backHold = backHold,
@@ -989,6 +1123,7 @@ private fun DesktopSettingsScreen(onBack: () -> Unit) {
                                 com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetUpscaleFrameGenOrder(upscaleFrameGenOrder)
                         },
                         onTouch = { t -> SessionPrefs.setTouchMode(context, t); touchMode = t },
+                        onOrientation = { v -> SessionPrefs.setOrientation(context, v); orientation = v; (context as android.app.Activity).requestedOrientation = v },
                         onPen = { key, value -> SessionPrefs.setPenSetting(context, key, value); pen = SessionPrefs.pen(context) },
                         onPenPalm = { on -> SessionPrefs.setPenPalm(context, on); pen = SessionPrefs.pen(context) },
                         onAdaptiveDelay = { seconds -> SessionPrefs.setAdaptiveSuspendDelaySeconds(context, seconds); adaptiveDelay = seconds },
@@ -1022,7 +1157,11 @@ private fun DesktopSettingsScreen(onBack: () -> Unit) {
                     ),
                     tab,
                     SheetExtras(drivers = { summary ->
-                        summary?.let { Text(it, modifier = Modifier.padding(start = 4.dp, top = 6.dp)) }
+                        SettingsGroup(stringResource(R.string.mode_drivers)) {
+                            val gpu = gpuState
+                            if (gpu == null) summary?.let { Text(it, modifier = Modifier.padding(8.dp)) }
+                            else GpuDriversBody(gpu, gpuActions, true, gpuFocus, emptyMap(), onOpenSlot = { _, _ -> })
+                        }
                     }),
                 )
             }

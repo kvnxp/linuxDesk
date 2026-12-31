@@ -89,6 +89,7 @@ class ModeSettings(
     val zeroCopy: Boolean = true,
     val producerAcquireFences: Boolean? = null,
     val gpuDrivers: String? = null,
+    val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
     val upscaleFrameGenOrder: Int = SessionPrefs.UPSCALE_ORDER_AUTO,
@@ -162,6 +163,7 @@ class ModeSettingsActions(
     val onZeroCopy: (Boolean) -> Unit = {},
     val onProducerAcquireFences: (Boolean) -> Unit = {},
     val onGpuDrivers: () -> Unit = {},
+    val onOrientation: ((Int) -> Unit)? = null,
     val onUpscaler: (Int) -> Unit = {},
     val onUpscaleSharpness: (Int) -> Unit = {},
     val onUpscaleFrameGenOrder: (Int) -> Unit = {},
@@ -257,6 +259,7 @@ internal fun sheetTabLabel(tab: String): String = when (tab) {
     SheetTab.SESSION -> stringResource(R.string.mode_session)
     SheetTab.LIBRARY -> stringResource(R.string.stores_tab_library)
     SheetTab.STEAM -> stringResource(R.string.mode_tab_steam)
+    SheetTab.DEVELOPER -> stringResource(R.string.settings_developer)
     else -> stringResource(R.string.setup_tool_files)
 }
 
@@ -331,6 +334,11 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 ToggleRow(host, "producer-acquire-fences", stringResource(R.string.producer_acquire_fences),
                     stringResource(R.string.producer_acquire_fences_summary), checked = enabled,
                     onChange = a.onProducerAcquireFences)
+            }
+            a.onOrientation?.let { pick ->
+                ChoiceRow(host, "launcher-orientation", stringResource(R.string.setup_launcher_orientation), null,
+                    SessionPrefs.orientationOptions.map { it.first to stringResource(it.second) },
+                    s.orientation, onPick = pick)
             }
         }
         SettingsGroup(stringResource(R.string.display_image_scaling)) {

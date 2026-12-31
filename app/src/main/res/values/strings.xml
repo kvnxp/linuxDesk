@@ -5603,6 +5603,19 @@
     <string name="linux_file_mismatch">The file does not match the expected checksum. Pick the original downloaded file.</string>
     <string name="linux_creating_backup">Creating backup…</string>
     <string name="linux_restoring_backup">Restoring backup…</string>
+    <string name="settings_developer">Developer</string>
+    <string name="dev_system_options">Android developer options</string>
+    <string name="dev_system_options_hint">Open the system developer settings</string>
+    <string name="dev_restart_app">Restart LinuxDesk</string>
+    <string name="home_more_options">More options</string>
+    <string name="home_storage">Storage</string>
+    <string name="home_files">Files</string>
+    <string name="storage_title">Storage usage</string>
+    <string name="storage_runtime">Linux system</string>
+    <string name="storage_archives">Saved archives and backups</string>
+    <string name="storage_cache">Download cache</string>
+    <string name="storage_total">Total</string>
+    <string name="storage_computing">Computing…</string>
     <string name="wizard_download_status">%1$s of %2$s · %3$s/s</string>
     <string name="linux_installing_file">Installing from file…</string>
 </resources>

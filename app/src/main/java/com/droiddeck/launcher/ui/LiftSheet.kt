@@ -129,6 +129,7 @@ internal object SheetTab {
     const val FILES = "files"
     const val DECKY = "decky"
     const val BOOT_MOVIES = "boot-movies"
+    const val DEVELOPER = "developer"
 }
 
 internal fun sheetTop(paneH: Float, buttonH: Float, minAbove: Float, ride: Float): Float =
