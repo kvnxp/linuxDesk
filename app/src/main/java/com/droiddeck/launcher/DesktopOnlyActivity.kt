@@ -78,7 +78,6 @@ import com.droiddeck.launcher.ui.DeveloperTools
 import com.droiddeck.launcher.ui.AgentPet
 import com.droiddeck.launcher.ui.DeviceReservation
 import com.droiddeck.launcher.ui.ResetSettingsDialog
-import com.droiddeck.launcher.ui.UiZooSheet
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -179,7 +178,6 @@ class DesktopOnlyActivity : ComponentActivity() {
                     )
                 }
                 if (showStorage) StorageDialog { showStorage = false }
-                UiZooSheet()
             }
         }
     }
