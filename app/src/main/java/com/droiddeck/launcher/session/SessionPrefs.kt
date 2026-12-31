@@ -771,7 +771,7 @@ object SessionPrefs {
         prefs(context).getInt("pcKeyboardSize", PC_KEYBOARD_SIZE_DEFAULT).takeIf { it in PC_KEYBOARD_SIZE_RANGE } ?: PC_KEYBOARD_SIZE_DEFAULT
 
     fun desktopKeyboard(context: Context): String =
-        DesktopKeyboard.normalize(prefs(context).getString("desktopKeyboard", DesktopKeyboard.ANDROID))
+        DesktopKeyboard.normalize(prefs(context).getString("desktopKeyboard", DesktopKeyboard.PC))
 
     fun setDesktopKeyboard(context: Context, value: String) {
         prefs(context).edit().putString("desktopKeyboard", DesktopKeyboard.normalize(value)).apply()

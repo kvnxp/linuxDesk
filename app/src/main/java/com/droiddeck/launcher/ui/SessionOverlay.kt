@@ -197,6 +197,7 @@ import java.util.Locale
 
 internal val SessionDrawerPage.title: Int get() = when (this) {
     SessionDrawerPage.CONTROLLER -> R.string.drawer_page_controller
+    SessionDrawerPage.INPUTS -> R.string.drawer_page_inputs
     SessionDrawerPage.DISPLAY -> R.string.drawer_page_display
     SessionDrawerPage.HUD -> R.string.drawer_page_performance
     SessionDrawerPage.POWER -> R.string.drawer_page_power
@@ -213,6 +214,7 @@ internal val SessionDrawerPage.title: Int get() = when (this) {
 
 internal val SessionDrawerPage.icon get() = when (this) {
     SessionDrawerPage.CONTROLLER -> Icons.Outlined.SportsEsports
+    SessionDrawerPage.INPUTS -> Icons.Outlined.Keyboard
     SessionDrawerPage.DISPLAY -> Icons.Outlined.DesktopWindows
     SessionDrawerPage.HUD -> Icons.Outlined.Speed
     SessionDrawerPage.POWER -> Icons.Outlined.Bolt
@@ -762,10 +764,11 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                     CompositionLocalProvider(LocalChipMinWidth provides 96.dp, LocalCompactSettings provides true, LocalDrawerSections provides sections) {
                     DrawerColumns(two = sheetWidth >= DRAWER_TWO_COLUMN_WIDTH && page.inColumns) {
                     when (page) {
+                        SessionDrawerPage.INPUTS -> DrawerControllerPage(host, a, a.controllerConnected || controllerActive, track, onAirTriggers = {}, inputsOnly = true)
                         SessionDrawerPage.CONTROLLER -> {
                             val airTriggers = a.airTriggers
                             if (airPanel && airTriggers != null) AirTriggersPanel(host, airTriggers, a, track)
-                            else DrawerControllerPage(host, a, a.controllerConnected || controllerActive, track) { host.open = null; airTriggersShown = true }
+                            else DrawerControllerPage(host, a, a.controllerConnected || controllerActive, track, onAirTriggers = { host.open = null; airTriggersShown = true })
                         }
                         SessionDrawerPage.HUD -> DrawerPerformancePage(host, a, track)
                         SessionDrawerPage.POWER -> DrawerPowerPage(host, a, track)
@@ -832,12 +835,12 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
 }
 
 @Composable
-private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected: Boolean, track: (String) -> Modifier, onAirTriggers: () -> Unit) {
+private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected: Boolean, track: (String) -> Modifier, onAirTriggers: () -> Unit, inputsOnly: Boolean = false) {
     val on = stringResource(R.string.widgets_on)
     val off = stringResource(R.string.widgets_off)
     val padTag = if (padConnected) stringResource(R.string.drawer_tag_controller) else null
     val noPadTag = if (padConnected) null else stringResource(R.string.drawer_tag_no_controller)
-    DrawerControlsGroup(host, a, track)
+    if (!inputsOnly) DrawerControlsGroup(host, a, track)
     val c = a.controller
     val padTypes = listOf(SessionPrefs.CONTROLLER_DECK to stringResource(R.string.mode_controller_deck),
         SessionPrefs.CONTROLLER_STEAM to stringResource(R.string.mode_controller_steam),
@@ -849,7 +852,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     val airTriggers = a.airTriggers
     val airTriggersLabel = stringResource(R.string.air_triggers_title)
     val directControllerLabel = stringResource(R.string.ctrl_direct_controller)
-    if (a.padType != null || c != null || airTriggers != null || a.directController != null) SettingsGroup(
+    if (!inputsOnly && (a.padType != null || c != null || airTriggers != null || a.directController != null)) SettingsGroup(
         stringResource(R.string.input_device_settings), key = "controller-pad", tag = padTag,
         detail = summary(a.padType?.let { padTypes.labelOf(it) }, c?.let { "$rumbleLabel ${if (it.rumble) on else off}" },
             airTriggers?.let { "$airTriggersLabel ${if (it.enabled) on else off}" },
@@ -879,13 +882,14 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
                 modifier = track("air-triggers"))
         }
     }
+    if (inputsOnly) {
     val oscValue = if (!a.steam && a.oscMode == SessionPrefs.OSC_STEAM_TOUCH) SessionPrefs.OSC_AUTO else a.oscMode
     val source = touchSource(oscValue)
     val sources = listOfNotNull(if (a.steam) TOUCH_STEAM to stringResource(R.string.osc_steam_touch) else null,
         TOUCH_DROIDDECK to stringResource(R.string.flow_touch_droiddeck), TOUCH_OFF to stringResource(R.string.widgets_off))
     val shows = listOfNotNull(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
         if (a.steam) SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.flow_show_steam_qam) else null)
-    SettingsGroup(stringResource(R.string.flow_touch_controls), key = "controller-osc", tag = noPadTag,
+    SettingsGroup(stringResource(R.string.flow_touch_controls), key = "controller-osc", tag = noPadTag, pinnedOpen = true,
         detail = summary(sources.labelOf(source), if (source == TOUCH_DROIDDECK) shows.labelOf(oscValue) else null, c?.let { "${it.size}%" }, c?.let { "${it.onScreenOpacity}%" })) {
         ChoiceRow(host, "osc", stringResource(R.string.flow_touch_type), stringResource(R.string.flow_scope_every_game), sources, source, chipModifier = track("osc")) { picked ->
             if (picked != source) a.onOsc(touchMode(picked))
@@ -929,7 +933,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             onChange = a.onUnfoldedControlsWithController)
     }
     val touchChoices = listOf(SessionPrefs.TOUCH_AUTO to stringResource(R.string.drawer_touch_auto, a.touchAuto), SessionPrefs.TOUCH_PAD to stringResource(R.string.mode_touch_touchpad), SessionPrefs.TOUCH_DIRECT to stringResource(R.string.mode_touch_direct), SessionPrefs.TOUCH_GESTURES to stringResource(R.string.mode_touch_gestures), SessionPrefs.TOUCH_OFF to stringResource(R.string.widgets_off))
-    SettingsGroup(stringResource(R.string.flow_mouse_touch), key = "controller-touch", tag = noPadTag, detail = touchChoices.labelOf(a.touchMode)) {
+    SettingsGroup(stringResource(R.string.flow_mouse_touch), key = "controller-touch", tag = noPadTag, pinnedOpen = true, detail = touchChoices.labelOf(a.touchMode)) {
         ChoiceRow(host, "touch", stringResource(R.string.input_touchscreen), stringResource(R.string.input_touchscreen_hint) + " " + stringResource(R.string.flow_scope_every_game),
             touchChoices, a.touchMode, chipModifier = track("touch"), onPick = a.onTouch)
         if (a.touchActive == SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
@@ -950,6 +954,8 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             chipModifier = track("evdev-mouse"), onChange = a.onEvdevMouse)
         if (a.touchActive != SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
     }
+    }
+    if (!inputsOnly) {
     a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen, onPalm = a.onPenPalm) }
     val backOrders = listOf(false to stringResource(SessionPrefs.BACK_MENU_THEN_QAM), true to stringResource(SessionPrefs.BACK_QAM_THEN_MENU))
     SettingsGroup(stringResource(R.string.shortcuts_title), key = "controller-shortcuts",
@@ -970,9 +976,11 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             stringResource(R.string.drawer_corner_tap_hint), a.cornerTap,
             chipModifier = track("corner-tap"), onChange = a.onCornerTap)
     }
+    }
     val keyboardContext = LocalContext.current
     remember { PcKeyboardPrefs.load(keyboardContext) }
-    SettingsGroup(stringResource(R.string.drawer_section_keyboard_layout), key = "controller-keyboard",
+    if (inputsOnly) {
+    SettingsGroup(stringResource(R.string.drawer_section_keyboard_layout), key = "controller-keyboard", pinnedOpen = true,
         detail = summary("${PcKeyboardPrefs.size}%", "${PcKeyboardPrefs.opacity}%")) {
         var desktopKeyboardDefault by remember { mutableStateOf(SessionPrefs.desktopKeyboard(keyboardContext)) }
         ChoiceRow(host, "desktop-keyboard", stringResource(R.string.drawer_desktop_keyboard), null,
@@ -1023,6 +1031,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         DrawerOutlineButton(stringResource(R.string.drawer_android_keyboard), modifier = Modifier.weight(1f).height(48.dp).then(track("android"))) {
             host.open = null; a.onKeyboard()
         }
+    }
     }
 }
 
