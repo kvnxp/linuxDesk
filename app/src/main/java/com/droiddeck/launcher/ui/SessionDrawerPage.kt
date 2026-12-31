@@ -9,7 +9,7 @@ import com.droiddeck.launcher.session.SlowModes
 
 /** HUD holds the Performance page and GAMES the Game page; the names stay because saved page orders use them. */
 internal enum class SessionDrawerPage(val firstControl: String) {
-    INPUTS("osc"),
+    INPUTS("touch"),
     CONTROLLER("section-controller-input"),
     HUD("section-performance-pacing"),
     POWER("section-power-manage"),

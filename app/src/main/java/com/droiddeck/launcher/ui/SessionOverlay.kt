@@ -882,7 +882,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
                 modifier = track("air-triggers"))
         }
     }
-    if (inputsOnly) {
+    if (!inputsOnly) {
     val oscValue = if (!a.steam && a.oscMode == SessionPrefs.OSC_STEAM_TOUCH) SessionPrefs.OSC_AUTO else a.oscMode
     val source = touchSource(oscValue)
     val sources = listOfNotNull(if (a.steam) TOUCH_STEAM to stringResource(R.string.osc_steam_touch) else null,
@@ -932,6 +932,8 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             chipModifier = track("unfolded-controls-with-controller"),
             onChange = a.onUnfoldedControlsWithController)
     }
+    }
+    if (inputsOnly) {
     val touchChoices = listOf(SessionPrefs.TOUCH_AUTO to stringResource(R.string.drawer_touch_auto, a.touchAuto), SessionPrefs.TOUCH_PAD to stringResource(R.string.mode_touch_touchpad), SessionPrefs.TOUCH_DIRECT to stringResource(R.string.mode_touch_direct), SessionPrefs.TOUCH_GESTURES to stringResource(R.string.mode_touch_gestures), SessionPrefs.TOUCH_OFF to stringResource(R.string.widgets_off))
     SettingsGroup(stringResource(R.string.flow_mouse_touch), key = "controller-touch", tag = noPadTag, pinnedOpen = true, detail = touchChoices.labelOf(a.touchMode)) {
         ChoiceRow(host, "touch", stringResource(R.string.input_touchscreen), stringResource(R.string.input_touchscreen_hint) + " " + stringResource(R.string.flow_scope_every_game),
