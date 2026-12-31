@@ -71,6 +71,17 @@ import com.droiddeck.launcher.ui.GpuDriversBody
 import com.droiddeck.launcher.ui.GpuDriversState
 import com.droiddeck.launcher.ui.SheetTab
 import com.droiddeck.launcher.ui.LinkRow
+import com.droiddeck.launcher.ui.ActionRow
+import com.droiddeck.launcher.ui.SecondaryButton
+import com.droiddeck.launcher.ui.DevPreview
+import com.droiddeck.launcher.ui.DeveloperTools
+import com.droiddeck.launcher.ui.AgentPet
+import com.droiddeck.launcher.ui.DeviceReservation
+import com.droiddeck.launcher.ui.ResetSettingsDialog
+import com.droiddeck.launcher.ui.UiZooSheet
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.droiddeck.launcher.ui.NarrowPaneWidth
@@ -136,7 +147,13 @@ class DesktopOnlyActivity : ComponentActivity() {
         setContent {
             DroidDeckTheme {
                 if (showSettings) {
-                    DesktopSettingsScreen(onBack = { showSettings = false }, drivers = driversMenu, pickLinuxDriver = pickLinuxDriver, pickAndroidDriver = pickAndroidDriver, pickAnyDriver = pickAnyDriver)
+                    DesktopSettingsScreen(onBack = { showSettings = false }, drivers = driversMenu, pickLinuxDriver = pickLinuxDriver, pickAndroidDriver = pickAndroidDriver, pickAnyDriver = pickAnyDriver,
+                        onShareLogs = { shareLatestLogs() },
+                        onShareSessionLog = { folder -> shareSessionLog(folder) },
+                        onSaveSessionLog = { folder -> saveSessionLog(folder) },
+                        onDeleteSessionLog = { folder, done -> deleteSessionLog(folder, done) },
+                        onClearLogs = { done -> clearLogs(done) },
+                        onResetSettings = { gameProfiles -> resetDesktopSettings(this, gameProfiles) })
                 } else if (showWizard) {
                     DesktopWizardScreen(
                         phase = wzPhase, stage = wzStage, percent = wzPercent, step = wzStep, error = wzError,
@@ -162,6 +179,7 @@ class DesktopOnlyActivity : ComponentActivity() {
                     )
                 }
                 if (showStorage) StorageDialog { showStorage = false }
+                UiZooSheet()
             }
         }
     }
@@ -176,6 +194,106 @@ class DesktopOnlyActivity : ComponentActivity() {
         desktopInstalled = DesktopCatalog.desktopInstalled(this)
         desktopInterrupted = !desktopInstalled &&
             DesktopCatalog.interrupted(this).any { it.id == DesktopCatalog.DESKTOP_ID }
+    }
+
+    private var pendingSessionLogExport: java.io.File? = null
+    private val pickSessionLogExport = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val folder = pendingSessionLogExport.also { pendingSessionLogExport = null } ?: return@registerForActivityResult
+        if (uri != null) {
+            com.droiddeck.launcher.session.SessionLogShare.prepare(this, { folder }) { zip ->
+                if (zip == null) {
+                    android.widget.Toast.makeText(this, R.string.setup_log_export_failed, android.widget.Toast.LENGTH_LONG).show()
+                } else Thread({
+                    val saved = runCatching {
+                        contentResolver.openOutputStream(uri)?.use { output -> zip.inputStream().buffered().use { it.copyTo(output) } }
+                            ?: error("Could not open destination")
+                    }.isSuccess
+                    Handler(android.os.Looper.getMainLooper()).post {
+                        android.widget.Toast.makeText(this,
+                            if (saved) R.string.setup_log_export_saved else R.string.setup_log_export_failed,
+                            android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }, "save-session-logs").start()
+            }
+        }
+    }
+
+    private fun shareLatestLogs() {
+        val share = com.droiddeck.launcher.session.SessionLogShare
+        val folder = share.latest(this)
+        if (folder == null) {
+            android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
+        } else if (com.droiddeck.launcher.session.EnhancedDiagnostics.isActive(this, folder)) {
+            share.prepareEnhanced(this, { folder }) { zips ->
+                if (zips.isEmpty()) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
+                else shareEnhancedArchives(zips)
+            }
+        } else {
+            share.prepare(this, { folder }) { zip ->
+                if (zip == null) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
+                else startActivity(share.shareIntent(this, zip))
+            }
+        }
+    }
+
+    private fun shareEnhancedArchives(zips: List<java.io.File>) {
+        if (isFinishing || isDestroyed) return
+        val share = com.droiddeck.launcher.session.SessionLogShare
+        val choices = zips.map { zip ->
+            val label = when {
+                zip.name.endsWith("-session.zip") -> getString(R.string.diagnostics_share_session)
+                zip.name.endsWith("-graphics.zip") -> getString(R.string.diagnostics_share_graphics)
+                else -> getString(R.string.diagnostics_share_games)
+            }
+            label to listOf(zip)
+        } + (getString(R.string.diagnostics_share_all) to zips)
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.diagnostics_share_title)
+            .setItems(choices.map { it.first }.toTypedArray()) { _, which ->
+                val selected = choices[which].second
+                runCatching {
+                    startActivity(if (selected.size == 1) share.shareIntent(this, selected.single())
+                        else share.shareEnhancedIntent(this, selected))
+                }.onFailure {
+                    android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            .show()
+    }
+
+    private fun shareSessionLog(folder: java.io.File) {
+        val share = com.droiddeck.launcher.session.SessionLogShare
+        share.prepare(this, { folder }) { zip ->
+            if (zip == null) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
+            else startActivity(share.shareIntent(this, zip))
+        }
+    }
+
+    private fun saveSessionLog(folder: java.io.File) {
+        pendingSessionLogExport = folder
+        pickSessionLogExport.launch("DroidDeck-${folder.name}.zip")
+    }
+
+    private fun deleteSessionLog(folder: java.io.File, done: () -> Unit) {
+        Thread({
+            val deleted = runCatching { com.droiddeck.launcher.session.SessionLogShare.deleteSession(this, folder) }.getOrDefault(false)
+            Handler(android.os.Looper.getMainLooper()).post {
+                if (!deleted) android.widget.Toast.makeText(this, R.string.setup_log_delete_failed, android.widget.Toast.LENGTH_SHORT).show()
+                done()
+            }
+        }, "delete-session-logs").start()
+    }
+
+    private fun clearLogs(done: () -> Unit) {
+        Thread({
+            val cleared = runCatching { com.droiddeck.launcher.session.SessionArtifacts.clearAll(this) }.getOrDefault(0)
+            Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(this,
+                    if (cleared == 0) getString(R.string.main_no_logs_to_clear) else resources.getQuantityString(R.plurals.main_logs_cleared, cleared, cleared),
+                    android.widget.Toast.LENGTH_SHORT).show()
+                done()
+            }
+        }, "clear-logs").start()
     }
 
     private fun openFiles() {
@@ -405,6 +523,20 @@ private fun DesktopOnlyScreen(
             }
         }
     }
+}
+
+private fun resetDesktopSettings(context: android.content.Context, gameProfiles: Boolean) {
+    if (com.droiddeck.launcher.session.SessionState.running) return
+    Thread({
+        val ok = runCatching { com.droiddeck.launcher.session.SettingsReset.resetAll(context, gameProfiles, emptyList()) }.getOrDefault(false)
+        Handler(android.os.Looper.getMainLooper()).post {
+            com.droiddeck.launcher.ui.DrawerPages.load(context)
+            com.droiddeck.launcher.ui.DeveloperTools.load(context)
+            com.droiddeck.launcher.ui.NavTabs.load(context)
+            if (!ok) android.widget.Toast.makeText(context, R.string.setup_reset_settings_partial, android.widget.Toast.LENGTH_LONG).show()
+            (context as? android.app.Activity)?.recreate()
+        }
+    }, "reset-settings").start()
 }
 
 private fun folderSizeBytes(dir: java.io.File): Long =
@@ -847,6 +979,9 @@ private fun DesktopSettingsScreen(
     pickLinuxDriver: androidx.activity.result.ActivityResultLauncher<Intent>,
     pickAndroidDriver: androidx.activity.result.ActivityResultLauncher<Intent>,
     pickAnyDriver: androidx.activity.result.ActivityResultLauncher<Intent>,
+    onShareLogs: () -> Unit, onShareSessionLog: (java.io.File) -> Unit, onSaveSessionLog: (java.io.File) -> Unit,
+    onDeleteSessionLog: (java.io.File, () -> Unit) -> Unit, onClearLogs: (() -> Unit) -> Unit,
+    onResetSettings: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val mode = SessionService.MODE_DESKTOP
@@ -864,6 +999,16 @@ private fun DesktopSettingsScreen(
     var upscaleFrameGenOrder by remember { mutableIntStateOf(SessionPrefs.upscaleFrameGenOrder(context)) }
     var touchMode by remember { mutableStateOf(SessionPrefs.touchMode(context)) }
     var orientation by remember { mutableStateOf(SessionPrefs.orientation(context)) }
+    var agentCommands by remember { mutableStateOf(com.droiddeck.launcher.agent.AgentAccess.commandsEnabled(context)) }
+    var logsEnabled by remember { mutableStateOf(SessionPrefs.logsEnabled(context)) }
+    var enhancedDiagnosticsArmed by remember { mutableStateOf(com.droiddeck.launcher.session.EnhancedDiagnostics.isArmed(context)) }
+    var gameDebugLogsEnabled by remember { mutableStateOf(SessionPrefs.gameDebugLogsEnabled(context)) }
+    var gameDebugLogsNeedsRestart by remember { mutableStateOf(SessionPrefs.logsEnabled(context) && SessionPrefs.gameDebugLogsEnabled(context) && !com.droiddeck.launcher.session.SessionPaths.currentSessionLogsRetained(context)) }
+    var vacDiagnostics by remember { mutableStateOf(SessionPrefs.vacDiagnostics(context)) }
+    var graphicsLogs by remember { mutableStateOf(SessionPrefs.detailedGraphicsLogs(context)) }
+    var logsRefresh by remember { mutableStateOf(0) }
+    var showResetSettings by remember { mutableStateOf(false) }
+    var deleteSessionLogs by remember { mutableStateOf<java.io.File?>(null) }
     var pen by remember { mutableStateOf(SessionPrefs.pen(context).takeIf { SessionPrefs.penSeen(context) }) }
     var suspendPolicy by remember { mutableStateOf(SessionPrefs.suspendPolicy(context, mode)) }
     var adaptiveDelay by remember { mutableIntStateOf(SessionPrefs.adaptiveSuspendDelaySeconds(context)) }
@@ -915,6 +1060,7 @@ private fun DesktopSettingsScreen(
     )
 
     val perfHost = rememberMenuHost()
+    val devHost = rememberMenuHost()
     var gameCores by remember { mutableStateOf(CpuCores.parse(SessionPrefs.gameCpus(context)).ifEmpty { CpuCores.all.toSet() }) }
     var paceCores by remember { mutableStateOf(SessionPrefs.paceCores(context)) }
     var tuSysmem by remember { mutableStateOf(SessionPrefs.tuSysmem(context)) }
@@ -1083,17 +1229,154 @@ private fun DesktopSettingsScreen(
             } else if (tab == LINUX_TAB) {
                 LinuxSettingsSection()
             } else if (tab == SheetTab.DEVELOPER) {
-                SettingsGroup(stringResource(R.string.settings_developer)) {
-                    SettingsRow(stringResource(R.string.dev_system_options), stringResource(R.string.dev_system_options_hint)) {
-                        Button(onClick = {
-                            val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-                            if (runCatching { context.startActivity(intent) }.isFailure)
-                                context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
-                        }) { Text(stringResource(R.string.store_open)) }
+                var manageLogs by rememberSaveable { mutableStateOf(false) }
+                SettingsGroup(stringResource(R.string.dev_tools_title)) {
+                    ToggleRow(devHost, "developer-tools", stringResource(R.string.dev_tools_show), stringResource(R.string.dev_tools_hint), DeveloperTools.on, sideBySide = true) {
+                        DeveloperTools.set(context, it)
                     }
-                    SettingsRow(stringResource(R.string.dev_restart_app), null) {
-                        Button(onClick = { (context as? android.app.Activity)?.recreate() }) { Text(stringResource(R.string.store_open)) }
+                    if (DeveloperTools.on) ToggleRow(devHost, "agent-commands", stringResource(R.string.setup_agent_commands), stringResource(R.string.setup_agent_commands_hint), agentCommands, sideBySide = true) {
+                        com.droiddeck.launcher.agent.AgentAccess.setCommandsEnabled(context, !com.droiddeck.launcher.agent.AgentAccess.commandsEnabled(context))
+                        agentCommands = com.droiddeck.launcher.agent.AgentAccess.commandsEnabled(context)
                     }
+                    if (DeveloperTools.on && context.packageName == DeviceReservation.STANDARD) ActionRow(
+                        stringResource(R.string.reservations_title), stringResource(R.string.reservations_hint),
+                        stringResource(R.string.reservations_manage),
+                        onClick = { context.startActivity(Intent(context, com.droiddeck.launcher.ui.ReservationActivity::class.java)) },
+                        sideBySide = true,
+                    )
+                    if (DeveloperTools.on && com.droiddeck.launcher.agent.AgentHost.available) {
+                        ToggleRow(devHost, "agent-pet", stringResource(R.string.rail_agent), stringResource(R.string.dev_harness_overlay_hint), AgentPet.enabled, sideBySide = true) {
+                            AgentPet.set(context, it)
+                        }
+                        if (AgentPet.enabled && !AgentPet.allowed && AgentPet.usesOverlayWindows(com.droiddeck.launcher.session.QuestExperimental.isSupported())) ActionRow(
+                            stringResource(R.string.setup_agent_pet_float), stringResource(R.string.setup_agent_pet_float_hint),
+                            stringResource(R.string.setup_agent_pet_allow), onClick = { AgentPet.requestFloating(context) }, sideBySide = true,
+                        )
+                    }
+                }
+                if (DeveloperTools.on) SettingsGroup(stringResource(R.string.dev_group_previews)) {
+                    ActionRow(
+                        stringResource(R.string.dev_ui_zoo), stringResource(R.string.dev_ui_zoo_hint), stringResource(R.string.dev_ui_zoo_open),
+                        onClick = { DevPreview.zoo = true }, modifier = Modifier.testTag("dev-ui-zoo"), sideBySide = true,
+                    )
+                    ToggleRow(
+                        devHost, "preview-shortcuts", stringResource(R.string.dev_preview_shortcuts), stringResource(R.string.dev_preview_shortcuts_hint),
+                        DevPreview.shortcuts, sideBySide = true,
+                    ) { DevPreview.setShortcuts(context, it) }
+                }
+                SettingsGroup(stringResource(R.string.dev_group_diagnostics)) {
+                    ToggleRow(devHost, "logs", stringResource(R.string.setup_logs), stringResource(R.string.setup_logs_hint), logsEnabled, sideBySide = true) {
+                        val changed = SessionPrefs.setLogsEnabled(context, !SessionPrefs.logsEnabled(context))
+                        if (!changed) android.widget.Toast.makeText(context, R.string.setup_logging_update_failed, android.widget.Toast.LENGTH_LONG).show()
+                        logsEnabled = SessionPrefs.logsEnabled(context)
+                        gameDebugLogsEnabled = SessionPrefs.gameDebugLogsEnabled(context)
+                        gameDebugLogsNeedsRestart = SessionPrefs.logsEnabled(context) && SessionPrefs.gameDebugLogsEnabled(context) && !com.droiddeck.launcher.session.SessionPaths.currentSessionLogsRetained(context)
+                    }
+                    if (DeveloperTools.on) ToggleRow(
+                        devHost, "enhanced-diagnostics", stringResource(R.string.setup_enhanced_diagnostics),
+                        stringResource(R.string.setup_enhanced_diagnostics_hint), enhancedDiagnosticsArmed, sideBySide = true,
+                    ) {
+                        val requested = !com.droiddeck.launcher.session.EnhancedDiagnostics.isArmed(context)
+                        if (!com.droiddeck.launcher.session.EnhancedDiagnostics.setArmed(context, requested)) {
+                            android.widget.Toast.makeText(context, R.string.setup_logging_update_failed, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                        enhancedDiagnosticsArmed = com.droiddeck.launcher.session.EnhancedDiagnostics.isArmed(context)
+                    }
+                    ToggleRow(
+                        devHost, "game-debug-logs", stringResource(R.string.setup_game_debug_logs),
+                        stringResource(if (gameDebugLogsNeedsRestart) R.string.setup_game_debug_logs_restart else R.string.setup_game_debug_logs_hint),
+                        gameDebugLogsEnabled,
+                        enabled = logsEnabled, sideBySide = true,
+                    ) {
+                        val changed = SessionPrefs.setGameDebugLogsEnabled(context, !SessionPrefs.gameDebugLogsEnabled(context))
+                        if (!changed) android.widget.Toast.makeText(context, R.string.setup_logging_update_failed, android.widget.Toast.LENGTH_LONG).show()
+                        gameDebugLogsEnabled = SessionPrefs.gameDebugLogsEnabled(context)
+                        gameDebugLogsNeedsRestart = SessionPrefs.logsEnabled(context) && SessionPrefs.gameDebugLogsEnabled(context) && !com.droiddeck.launcher.session.SessionPaths.currentSessionLogsRetained(context)
+                    }
+                    if (DeveloperTools.on) ToggleRow(devHost, "vacdiag", stringResource(R.string.setup_vac_diag), stringResource(R.string.setup_vac_diag_hint), vacDiagnostics, sideBySide = true) {
+                        SessionPrefs.setVacDiagnostics(context, !SessionPrefs.vacDiagnostics(context))
+                        vacDiagnostics = SessionPrefs.vacDiagnostics(context)
+                    }
+                    if (DeveloperTools.on) ToggleRow(devHost, "graphics-logs", stringResource(R.string.setup_graphics_logs), stringResource(R.string.setup_graphics_logs_hint), graphicsLogs, sideBySide = true) {
+                        SessionPrefs.setDetailedGraphicsLogs(context, !SessionPrefs.detailedGraphicsLogs(context))
+                        graphicsLogs = SessionPrefs.detailedGraphicsLogs(context)
+                    }
+                }
+                SettingsGroup(stringResource(R.string.dev_group_log_files)) {
+                    ActionRow(stringResource(R.string.setup_latest_logs), stringResource(R.string.drawer_logs_hint), stringResource(R.string.drawer_share_logs), onShareLogs,
+                        progress = com.droiddeck.launcher.session.SessionLogShare.progress, sideBySide = true)
+                    ActionRow(
+                        stringResource(R.string.setup_saved_logs), stringResource(R.string.dev_log_manage_hint),
+                        stringResource(if (manageLogs) R.string.common_close else R.string.setup_manage),
+                        onClick = { manageLogs = !manageLogs }, sideBySide = true,
+                    )
+                    if (manageLogs) {
+                        Text(stringResource(R.string.setup_log_sessions), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                        Text(stringResource(R.string.setup_log_export_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
+                        val sessionLogs = remember(context, logsRefresh) { com.droiddeck.launcher.session.SessionLogShare.sessions(context).asReversed() }
+                        if (sessionLogs.isEmpty()) {
+                            Text(stringResource(R.string.setup_log_empty), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                        }
+                        sessionLogs.forEach { folder ->
+                            val active = folder == com.droiddeck.launcher.session.SessionPaths.current()
+                            var details by remember(folder) { mutableStateOf<com.droiddeck.launcher.session.SessionLogShare.Details?>(null) }
+                            LaunchedEffect(folder, logsRefresh) {
+                                details = withContext(Dispatchers.IO) {
+                                    com.droiddeck.launcher.session.SessionLogShare.details(folder)
+                                }
+                            }
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                                Text(folder.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                details?.let { detail ->
+                                    Text(
+                                        stringResource(R.string.setup_log_size_date,
+                                            android.text.format.Formatter.formatShortFileSize(context, detail.sizeBytes),
+                                            "${android.text.format.DateFormat.getDateFormat(context).format(java.util.Date(detail.modifiedAt))} ${android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(detail.modifiedAt))}"),
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (active) Text(stringResource(R.string.setup_log_current), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SecondaryButton(stringResource(R.string.setup_log_share), enabled = com.droiddeck.launcher.session.SessionLogShare.progress == null, compact = true, modifier = Modifier.weight(1f)) { onShareSessionLog(folder) }
+                                    SecondaryButton(stringResource(R.string.setup_log_save), enabled = com.droiddeck.launcher.session.SessionLogShare.progress == null, compact = true, modifier = Modifier.weight(1f)) { onSaveSessionLog(folder) }
+                                    SecondaryButton(stringResource(R.string.setup_log_delete), compact = true, enabled = !active, modifier = Modifier.weight(1f)) { deleteSessionLogs = folder }
+                                }
+                            }
+                            androidx.compose.material3.HorizontalDivider()
+                        }
+                        ActionRow(stringResource(R.string.setup_saved_logs_hint, com.droiddeck.launcher.session.SessionPaths.KEEP_SESSIONS),
+                            null, stringResource(R.string.setup_clear_logs),
+                            onClick = { onClearLogs { logsRefresh++ } }, sideBySide = true)
+                    }
+                }
+                SettingsGroup(stringResource(R.string.dev_group_reset)) {
+                    ActionRow(stringResource(R.string.setup_reset_settings), stringResource(R.string.setup_reset_settings_hint),
+                        stringResource(R.string.setup_reset_settings_button), onClick = {
+                            if (SessionState.running) android.widget.Toast.makeText(context, R.string.setup_reset_settings_session_running, android.widget.Toast.LENGTH_LONG).show()
+                            else showResetSettings = true
+                        }, sideBySide = true)
+                }
+                if (showResetSettings) ResetSettingsDialog(
+                    onConfirm = { gameProfiles -> showResetSettings = false; onResetSettings(gameProfiles) },
+                    onDismiss = { showResetSettings = false },
+                )
+                deleteSessionLogs?.let { folder ->
+                    AlertDialog(
+                        onDismissRequest = { deleteSessionLogs = null },
+                        title = { Text(stringResource(R.string.setup_log_delete_title)) },
+                        text = { Text(stringResource(R.string.setup_log_delete_message, folder.name)) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                deleteSessionLogs = null
+                                onDeleteSessionLog(folder) { logsRefresh++ }
+                            }) { Text(stringResource(R.string.setup_log_delete)) }
+                        },
+                        dismissButton = { TextButton(onClick = { deleteSessionLogs = null }) { Text(stringResource(R.string.common_cancel)) } },
+                    )
                 }
             } else {
                 ModeSheetRows(
