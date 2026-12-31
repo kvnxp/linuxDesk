@@ -189,6 +189,7 @@ object DesktopCatalog {
         val download = downloadFile(context, entry)
         val journal = journal(root, entry.id)
         var keepDownload = false
+        var discardDownload = false
         val release = RuntimeInstallService.holdForPackage(context, context.getString(R.string.deskpkg_installing, entry.name))
         val report = object : LinuxRuntimeInstaller.ProgressListener {
             override fun onProgress(stage: String, percent: Int) = onProgress(LinuxRuntimeInstaller.Step.OTHER, stage, percent)
@@ -214,7 +215,10 @@ object DesktopCatalog {
                 val actual = Hashes.sha256(download, java.util.function.LongConsumer { done ->
                     if (entry.size > 0) report.onProgress(LinuxRuntimeInstaller.Step.VERIFYING, context.getString(R.string.rtinst_verifying), minOf(100, (done * 100 / entry.size).toInt()))
                 })
-                if (!entry.sha256.equals(actual, ignoreCase = true)) return context.getString(R.string.deskpkg_checksum_mismatch)
+                if (!entry.sha256.equals(actual, ignoreCase = true)) {
+                    discardDownload = true
+                    return context.getString(R.string.deskpkg_checksum_mismatch)
+                }
             }
             if (cancelled?.getAsBoolean() == true) return context.getString(R.string.user_apps_download_failed)
             report.onProgress(context.getString(R.string.deskpkg_installing, entry.name), -1)
@@ -249,12 +253,13 @@ object DesktopCatalog {
             check(!journal.exists() || journal.delete()) { "Could not finish package installation" }
             if (SessionPrefs.keepInstallArchives(context)) LinuxArchives.keepDesktopCopy(context, download, entry.version)
             keepDownload = false
+            discardDownload = true
             return null
         } catch (e: Exception) {
             Log.e(TAG, "install ${entry.id}", e)
             return e.message ?: context.getString(R.string.deskpkg_install_failed)
         } finally {
-            if (!keepDownload) download.delete()
+            if (discardDownload && !keepDownload) download.delete()
             release()
         }
     }
