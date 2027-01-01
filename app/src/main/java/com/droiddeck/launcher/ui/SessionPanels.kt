@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.SessionService
+import com.droiddeck.launcher.input.TerminalPcKeys
 import com.droiddeck.launcher.session.SessionTerminal
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalSession
@@ -21,7 +22,12 @@ import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 
-class SessionTerminalPanel(context: Context, private val keepShell: Boolean = false, private val showTabs: Boolean = false) : LinearLayout(context) {
+class SessionTerminalPanel(
+    context: Context,
+    private val keepShell: Boolean = false,
+    private val showTabs: Boolean = false,
+    private val useAppKeyboard: Boolean = false,
+) : LinearLayout(context) {
     private var terminalSession: TerminalSession? = null
     private var terminalView: TerminalView? = null
     private var terminalPid = -1
@@ -31,6 +37,16 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
     private val tabButtons = mutableListOf<TextView>()
     private var tabStrip: LinearLayout? = null
     private var activeTab = 0
+    private val pcKeys = TerminalPcKeys { text -> terminalSession?.write(text) }
+
+    fun sendPcKey(code: Int, down: Boolean) = pcKeys.key(code, down)
+
+    fun hideKeyboard() {
+        terminalView?.let { view ->
+            (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                .hideSoftInputFromWindow(view.windowToken, 0)
+        }
+    }
 
     val ready: Boolean get() = terminalSession != null
 
@@ -111,7 +127,7 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
         view.post {
             registerTerminalPid()
             view.requestFocus()
-            showKeyboard()
+            if (!useAppKeyboard) showKeyboard()
         }
     }
 
@@ -157,6 +173,7 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
 
     private fun selectTab(index: Int) {
         val session = sessionsByTab.getOrNull(index) ?: return
+        pcKeys.clear()
         activeTab = index
         terminalSession = session
         terminalView?.attachSession(session)
@@ -176,10 +193,7 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
     }
 
     fun close() {
-        terminalView?.let { view ->
-            (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
-                .hideSoftInputFromWindow(view.windowToken, 0)
-        }
+        hideKeyboard()
         val sessions = (sessionsByTab + listOfNotNull(terminalSession)).distinct()
         sessions.forEach { session ->
             if (!keepShell || !session.isRunning) {
@@ -247,7 +261,9 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
         override fun logStackTrace(tag: String, e: Exception) { Log.e(tag, e.message, e) }
 
         override fun onScale(scale: Float): Float = 1f
-        override fun onSingleTapUp(e: MotionEvent) = showKeyboard()
+        override fun onSingleTapUp(e: MotionEvent) {
+            if (!useAppKeyboard) showKeyboard()
+        }
         override fun shouldBackButtonBeMappedToEscape(): Boolean = true
         override fun shouldEnforceCharBasedInput(): Boolean = false
         override fun shouldUseCtrlSpaceWorkaround(): Boolean = false

@@ -884,6 +884,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var lastMouseY = Float.NaN
     private var padType by mutableStateOf(SessionPrefs.CONTROLLER_DECK)
     private var pcKeyboardOpen by mutableStateOf(false)
+    private var shellTerminalPanel: com.droiddeck.launcher.ui.SessionTerminalPanel? = null
     private var pcKeyboardForField = false
     private var fieldKeyboardOnPrimary = false
     private var pendingFieldKeyboard = false
@@ -1857,8 +1858,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val panelShown = panelOverGame
                 LaunchedEffect(panelShown) { boostGpuClock(panelShown && resumed) }
                 if (pcKeyboardOpen) com.droiddeck.launcher.ui.PcKeyboard(
-                    sendKey = ::xrSendKey,
-                    onAndroidKeyboard = { pcKeyboardForField = false; pcKeyboardOpen = false; togglePrimaryKeyboard() },
+                    sendKey = { code, down ->
+                        if (activeSessionMode() == SessionService.MODE_SHELL) shellTerminalPanel?.sendPcKey(code, down)
+                        else xrSendKey(code, down)
+                    },
+                    onAndroidKeyboard = {
+                        pcKeyboardForField = false; pcKeyboardOpen = false
+                        if (activeSessionMode() == SessionService.MODE_SHELL) shellTerminalPanel?.showKeyboard()
+                        else togglePrimaryKeyboard()
+                    },
                     onClose = { pcKeyboardForField = false; pcKeyboardOpen = false },
                 )
                 if (!drawerDocked && !drawerXr) SessionMenu(
@@ -8749,8 +8757,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     @androidx.compose.runtime.Composable
     private fun ShellTerminalScreen() {
-        var panel by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.droiddeck.launcher.ui.SessionTerminalPanel?>(null) }
         var ready by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(com.droiddeck.launcher.session.SessionTerminal.isPrepared()) }
+        androidx.compose.runtime.LaunchedEffect(pcKeyboardOpen) {
+            if (pcKeyboardOpen) shellTerminalPanel?.hideKeyboard()
+        }
         androidx.compose.runtime.LaunchedEffect(Unit) {
             while (!ready && !isFinishing && !isDestroyed) {
                 kotlinx.coroutines.delay(400)
@@ -8773,7 +8783,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     onSteam = null,
                     onQam = null,
                     extras = listOf(
-                        com.droiddeck.launcher.ui.BarExtra(getString(R.string.drawer_keyboard), icon = R.drawable.ic_bottom_keyboard) { panel?.showKeyboard() },
+                        com.droiddeck.launcher.ui.BarExtra(getString(R.string.drawer_keyboard), icon = R.drawable.ic_bottom_keyboard) { togglePcKeyboard() },
                         com.droiddeck.launcher.ui.BarExtra(getString(R.string.shell_start_desktop), vector = androidx.compose.material.icons.Icons.Outlined.DesktopWindows) {
                             SessionState.queueRelaunch(
                                 Intent(this@SessionActivity, SessionActivity::class.java)
@@ -8786,7 +8796,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             )
             if (ready) {
                 androidx.compose.ui.viewinterop.AndroidView(
-                    factory = { context -> com.droiddeck.launcher.ui.SessionTerminalPanel(context, keepShell = true, showTabs = true).also { panel = it } },
+                    factory = { context -> com.droiddeck.launcher.ui.SessionTerminalPanel(context, keepShell = true, showTabs = true, useAppKeyboard = true).also { shellTerminalPanel = it } },
                     modifier = Modifier.fillMaxWidth().weight(1f),
                 )
             } else {
