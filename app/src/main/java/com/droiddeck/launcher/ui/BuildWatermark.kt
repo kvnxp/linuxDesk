@@ -134,8 +134,7 @@ object BuildWatermark {
         if ((lease?.optLong("hidden") ?: 0) > now) return
         val enabled = prefs.buildWatermarkEnabled(activity)
         val build = if (enabled) {
-            listOfNotNull(com.droiddeck.launcher.lab.LabOverlay.active?.let { "LAB | ${truncate(it.label)}" }) +
-                lineProvider().orEmpty()
+            listOfNotNull(com.droiddeck.launcher.lab.LabOverlay.active?.let { "LAB | ${truncate(it.label)}" })
         } else emptyList()
         val active = lease?.takeIf { enabled }
         val content = build + listOfNotNull(debugLogs)
