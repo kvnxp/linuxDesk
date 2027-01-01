@@ -21,6 +21,9 @@ if grep -qs '/liblse_emu\.so$' /etc/ld.so.preload; then
 fi
 mode=${1:-desktop}
 shift || true
+if [ "$mode" = shell ]; then
+  exec sleep infinity
+fi
 
 # Session snapshots: the guest's Wayland clients reach the app's compositor through ddwlrelay, which
 # can rebuild their connections on the compositor of a later session the snapshot is restored into.

@@ -106,7 +106,8 @@ object BottomDesktop {
     }
 
     fun available(): Boolean =
-        launch?.installed == true && SessionState.running && SessionState.mode != SessionService.MODE_DESKTOP
+        launch?.installed == true && SessionState.running && SessionState.mode != SessionService.MODE_DESKTOP &&
+            SessionState.mode != SessionService.MODE_SHELL
 
     fun outputSizeFor(width: Int, height: Int, fullResolution: Boolean = false): Pair<Int, Int> =
         desktopOutputSize(width, height, fullResolution, TARGET_SHORT_SIDE)

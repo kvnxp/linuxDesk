@@ -32,6 +32,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -1599,6 +1600,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
             } else {
             com.droiddeck.launcher.ui.FocusGlideHost(androidx.compose.ui.Modifier.fillMaxSize()) {
+                if (activeSessionMode() == SessionService.MODE_SHELL) ShellTerminalScreen()
                 CursorOverlay({ cursorPos }, cursorVisible && (!cursorHidden || onlyPcKeyboardOpen()) && !bottomOutputActive,
                     resources.displayMetrics.density,
                     cursorImage, cursorHotX, cursorHotY, cursorImageScale)
@@ -3359,6 +3361,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         else intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM
 
     private fun pausedTitle(): String = when (SessionState.mode) {
+        SessionService.MODE_SHELL -> getString(R.string.shell_paused)
         SessionService.MODE_DESKTOP -> getString(R.string.session_desktop_paused)
         SessionService.MODE_RUN -> com.droiddeck.launcher.frontend.Library.nameForProgram(SessionState.program)
             ?.let { getString(R.string.session_named_paused, it) } ?: getString(R.string.session_program_paused)
@@ -3366,6 +3369,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun loadingTitle(): String = when (activeSessionMode()) {
+        SessionService.MODE_SHELL -> getString(R.string.shell_starting)
         SessionService.MODE_DESKTOP -> getString(R.string.session_starting_desktop)
         SessionService.MODE_RUN -> {
             val program = if (SessionState.running) SessionState.program else intent.getStringExtra(SessionService.EXTRA_PROGRAM)
@@ -8741,6 +8745,59 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (!gestureTouchStreamGate.accepts(GestureTouchStreamGate.Source.SURFACE, event)) return false
         return handleTouch(event)
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun ShellTerminalScreen() {
+        var panel by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.droiddeck.launcher.ui.SessionTerminalPanel?>(null) }
+        var ready by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(com.droiddeck.launcher.session.SessionTerminal.isPrepared()) }
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            while (!ready && !isFinishing && !isDestroyed) {
+                kotlinx.coroutines.delay(400)
+                ready = com.droiddeck.launcher.session.SessionTerminal.isPrepared()
+            }
+            if (ready) {
+                SessionState.firstFrameSeen = true
+                if (::loading.isInitialized) loading.visible = false
+            }
+        }
+        androidx.compose.foundation.layout.Column(
+            Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
+        ) {
+            com.droiddeck.launcher.ui.BottomScreenBar(
+                com.droiddeck.launcher.ui.BottomBarModel(
+                    title = getString(R.string.shell_title),
+                    onClose = { SessionService.stop(this@SessionActivity); finish() },
+                    onMenu = null,
+                    onSteam = null,
+                    onQam = null,
+                    extras = listOf(
+                        com.droiddeck.launcher.ui.BarExtra(getString(R.string.drawer_keyboard), icon = R.drawable.ic_bottom_keyboard) { panel?.showKeyboard() },
+                        com.droiddeck.launcher.ui.BarExtra(getString(R.string.shell_start_desktop), vector = androidx.compose.material.icons.Icons.Outlined.DesktopWindows) {
+                            SessionState.queueRelaunch(
+                                Intent(this@SessionActivity, SessionActivity::class.java)
+                                    .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP),
+                            )
+                            SessionService.stopForRelaunch(this@SessionActivity)
+                        },
+                    ),
+                ),
+            )
+            if (ready) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { context -> com.droiddeck.launcher.ui.SessionTerminalPanel(context, keepShell = true, showTabs = true).also { panel = it } },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+            } else {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = androidx.compose.ui.Alignment.Center,
+                ) {
+                    androidx.compose.material3.Text(getString(R.string.shell_starting), color = androidx.compose.ui.graphics.Color.White)
+                }
+            }
+        }
     }
 
     @androidx.compose.runtime.Composable

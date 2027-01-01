@@ -272,6 +272,10 @@ class SessionService : Service() {
                 stopSession(0)
                 return START_NOT_STICKY
             }
+            ACTION_STOP_RELAUNCH -> {
+                stopSession(0, relaunch = true)
+                return START_NOT_STICKY
+            }
             ACTION_CANCEL_THAW -> {
                 // The screen offers Cancel until it hears of the first frame, a moment after it came: stopped
                 // now, the thawed session would count as having run, and its slot would be purged.
@@ -798,7 +802,7 @@ class SessionService : Service() {
         runCatching { SessionEvents.step("components-republish") { ComponentsManager.republish(this, beforeGuest = true) } }
             .onSuccess { if (it) Log.i(TAG, "component selections published for the installed Proton builds") }
             .onFailure { Log.w(TAG, "component selections", it) }
-        if (SessionState.mode != MODE_DESKTOP && windowsGames()) {
+        if (SessionState.mode != MODE_DESKTOP && SessionState.mode != MODE_SHELL && windowsGames()) {
             runCatching { SessionEvents.step("components-forced") { ComponentsManager.ensureForcedPackages(this) } }
                 .onSuccess { if (it != null) Log.i(TAG, it) }
                 .onFailure { Log.w(TAG, "forced components", it) }
@@ -818,8 +822,9 @@ class SessionService : Service() {
         if (steamHere) guest.add("DD_EPIC_APP_ID=" + com.droiddeck.launcher.stores.epic.EpicClient.shortcutAppId)
         val fastPathAt = guest.size
 
-        val pulse = SessionEvents.step("audio") { startAudio(guest, sessionDir, directAudioPack) }
-        SessionEvents.step("vk-bridge") { startVkBridge(guest, sessionDir) }
+        val pulse = if (SessionState.mode == MODE_SHELL) null
+            else SessionEvents.step("audio") { startAudio(guest, sessionDir, directAudioPack) }
+        if (SessionState.mode != MODE_SHELL) SessionEvents.step("vk-bridge") { startVkBridge(guest, sessionDir) }
         val tegraSteam = SessionState.mode == MODE_STEAM && SessionPrefs.steamClientArch(this) == "arm64"
         val tegraVirglEnabled = android.provider.Settings.Global.getInt(contentResolver, "droiddeck_tegra_virgl", 0) == 1
         if ((tegraSteam || SessionState.mode == MODE_RUN) && com.droiddeck.launcher.core.DeviceSupport.switchTegra() &&
@@ -1103,8 +1108,9 @@ class SessionService : Service() {
         }
         if (gen == sessionGen && SessionState.running) {
             SessionTerminal.prepare(terminalCommand, terminalHostEnvironment.map { (key, value) -> "$key=$value" }.toTypedArray(), root, gen)
+            if (SessionState.mode == MODE_SHELL) SessionState.firstFrameSeen = true
             val (fastPathName, _) = ProotFastPath.hostEnv("")
-            BottomDesktop.prepare(desktopGuest, binds, sessionRoot,
+            if (SessionState.mode != MODE_SHELL) BottomDesktop.prepare(desktopGuest, binds, sessionRoot,
                 prootEnv.asArray().filterNot { it.startsWith("$fastPathName=") }.toTypedArray(), root, sessionDir, gen, nativeUserland, sharedStorage,
             ) { gen == sessionGen && SessionState.running }
         }
@@ -1271,8 +1277,8 @@ class SessionService : Service() {
                     val relay = components.firstNotNullOfOrNull { it as? DirectAudioRelayComponent }
                     val relayOutputStopping = relay?.setOutputEnabled(false)
                     if (relayOutputStopping == false) Log.w(TAG, "could not stop DirectAudio output")
-                    if (!pulse.setSinkSuspended(true)) Log.w(TAG, "could not suspend audio sink")
-                    if (!pulse.setMicSuspended(true)) Log.w(TAG, "could not suspend microphone source")
+                    if (pulse?.setSinkSuspended(true) == false) Log.w(TAG, "could not suspend audio sink")
+                    if (pulse?.setMicSuspended(true) == false) Log.w(TAG, "could not suspend microphone source")
                     if (relay != null && !relay.awaitMicReleased(MIC_RELEASE_TIMEOUT_MS)) {
                         Log.w(TAG, "microphone still open after ${MIC_RELEASE_TIMEOUT_MS} ms; suspending anyway")
                     }
@@ -1281,8 +1287,8 @@ class SessionService : Service() {
                     }
                 },
                 resumeAudio = {
-                    if (!pulse.setSinkSuspended(false)) Log.w(TAG, "could not resume audio sink")
-                    if (!pulse.setMicSuspended(false)) Log.w(TAG, "could not resume microphone source")
+                    if (pulse?.setSinkSuspended(false) == false) Log.w(TAG, "could not resume audio sink")
+                    if (pulse?.setMicSuspended(false) == false) Log.w(TAG, "could not resume microphone source")
                     val relay = components.firstNotNullOfOrNull { it as? DirectAudioRelayComponent }
                     if (relay?.setOutputEnabled(true) == false) Log.w(TAG, "could not resume DirectAudio output")
                 },
@@ -3755,6 +3761,7 @@ class SessionService : Service() {
         internal const val CHANNEL_ID = "session"
         private const val NOTIFICATION_ID = 1001
         const val ACTION_STOP = "com.droiddeck.launcher.STOP_SESSION"
+        private const val ACTION_STOP_RELAUNCH = "com.droiddeck.launcher.STOP_SESSION_RELAUNCH"
         private const val ACTION_CANCEL_THAW = "com.droiddeck.launcher.CANCEL_THAW"
         const val ACTION_RESUME = "com.droiddeck.launcher.RESUME_SESSION"
         private const val ACTION_SAVE_SNAPSHOT = "com.droiddeck.launcher.SAVE_SESSION"
@@ -3820,6 +3827,7 @@ class SessionService : Service() {
         const val MODE_STEAM = "steam"
         const val MODE_DESKTOP = "lxqt"
         const val MODE_RUN = "run"
+        const val MODE_SHELL = "shell"
         const val EXTRA_PROGRAM = "program"
         private const val RUN_STATUS = "run-status"
         private const val GAMESCOPE_STATUS = "gamescope-status"
@@ -3883,6 +3891,10 @@ class SessionService : Service() {
                 return
             }
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_STOP))
+        }
+
+        fun stopForRelaunch(context: Context) {
+            context.startService(Intent(context, SessionService::class.java).setAction(ACTION_STOP_RELAUNCH))
         }
 
         /** Gives up a start that has not come up: a thaw keeps its frozen session, any other start is stopped as by [stop]. */

@@ -188,7 +188,7 @@ class DesktopOnlyActivity : ComponentActivity() {
                         onClose = { showWizard = false; refreshStatus() },
                     )
                 } else if (homePage == "more") {
-                    MoreGridPage(onOpen = { homePage = it }, onBack = { homePage = null })
+                    MoreGridPage(onOpen = { key -> if (key == "terminal") openShellTerminal() else homePage = key }, onBack = { homePage = null })
                 } else if (homePage == "storage") {
                     Column(Modifier.fillMaxSize()) {
                         TextButton(onClick = { homePage = "more" }) { Text(stringResource(R.string.common_back)) }
@@ -330,6 +330,17 @@ class DesktopOnlyActivity : ComponentActivity() {
         startActivity(
             Intent(this, SessionActivity::class.java)
                 .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP)
+        )
+    }
+
+    private fun openShellTerminal() {
+        if (!LinuxRuntime.isInstalled(this)) {
+            openWizard()
+            return
+        }
+        startActivity(
+            Intent(this, SessionActivity::class.java)
+                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_SHELL)
         )
     }
 
@@ -564,7 +575,7 @@ private fun MoreGridPage(onOpen: (String) -> Unit, onBack: () -> Unit) {
             val gap = 12.dp
             val columns = ((maxWidth + gap) / (160.dp + gap)).toInt().coerceIn(2, 5)
             Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                listOf("storage", "files").chunked(columns).forEach { row ->
+                listOf("storage", "files", "terminal").chunked(columns).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                         row.forEach { key ->
                             val (label, icon) = railLabelIcon(key)
@@ -586,6 +597,8 @@ private fun MoreGridPage(onOpen: (String) -> Unit, onBack: () -> Unit) {
                 }
             }
         }
+        Text(stringResource(R.string.shell_note), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
     }
 }
 

@@ -21,14 +21,20 @@ import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 
-class SessionTerminalPanel(context: Context, private val keepShell: Boolean = false) : LinearLayout(context) {
+class SessionTerminalPanel(context: Context, private val keepShell: Boolean = false, private val showTabs: Boolean = false) : LinearLayout(context) {
     private var terminalSession: TerminalSession? = null
     private var terminalView: TerminalView? = null
     private var terminalPid = -1
     private var ctrlActive = false
     private var altActive = false
+    private val sessionsByTab = mutableListOf<TerminalSession>()
+    private val tabButtons = mutableListOf<TextView>()
+    private var tabStrip: LinearLayout? = null
+    private var activeTab = 0
 
     val ready: Boolean get() = terminalSession != null
+
+    private companion object { const val MAX_TABS = 3 }
 
     init {
         orientation = VERTICAL
@@ -58,12 +64,13 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
             return
         }
         terminalSession = session
+        sessionsByTab.add(session)
 
         val keyStrip = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
         val keys = LinearLayout(context).apply { orientation = HORIZONTAL; setPadding(dp(12), 0, dp(12), dp(8)) }
         fun key(label: String, input: String, onClick: ((TextView) -> Unit)? = null) {
             lateinit var button: TextView
-            button = InputSurfaceView.roundButton(context, label, label, { if (onClick != null) onClick(button) else session.write(input) }, wide = true)
+            button = InputSurfaceView.roundButton(context, label, label, { if (onClick != null) onClick(button) else terminalSession?.write(input) }, wide = true)
             if (keys.childCount > 0) keys.addView(View(context), LinearLayout.LayoutParams(dp(8), 1))
             keys.addView(button)
         }
@@ -71,6 +78,7 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
         val alt = context.getString(R.string.pckb_key_alt)
         key(context.getString(R.string.pckb_key_esc), "\u001b")
         key(context.getString(R.string.second_key_tab), "\t")
+        key(context.getString(R.string.pckb_key_enter), "\r")
         key(ctrl, "") { button ->
             ctrlActive = !ctrlActive
             button.text = if (ctrlActive) context.getString(R.string.second_key_on, ctrl) else ctrl
@@ -87,6 +95,14 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
         key(context.getString(R.string.second_key_ctrl_d), "\u0004")
         key(context.getString(R.string.second_key_clear), "\u000c")
         keyStrip.addView(keys)
+        if (showTabs) {
+            val tabs = LinearLayout(context).apply { orientation = HORIZONTAL; setPadding(dp(12), 0, dp(12), dp(4)) }
+            tabStrip = tabs
+            refreshTabs()
+            val scroller = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+            scroller.addView(tabs)
+            addView(scroller, LayoutParams(-1, -2))
+        }
         addView(keyStrip, LayoutParams(-1, -2))
 
         addView(view, LayoutParams(-1, 0, 1f))
@@ -112,12 +128,51 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
         }
     }
 
-    private fun registerTerminalPid() {
-        val pid = terminalSession?.pid ?: -1
-        if (pid > 1 && pid != terminalPid) {
-            terminalPid = pid
+    private fun registerTerminalPid(session: TerminalSession? = terminalSession) {
+        val pid = session?.pid ?: -1
+        if (pid > 1) {
+            if (session === terminalSession) terminalPid = pid
             SessionService.registerTerminalProcess(context, pid)
         }
+    }
+
+    private fun refreshTabs() {
+        val strip = tabStrip ?: return
+        strip.removeAllViews()
+        tabButtons.clear()
+        sessionsByTab.forEachIndexed { index, _ ->
+            val button = InputSurfaceView.roundButton(context, "${index + 1}", "Console ${index + 1}", { selectTab(index) })
+            button.alpha = if (index == activeTab) 1f else 0.55f
+            if (tabButtons.isNotEmpty()) strip.addView(View(context), LinearLayout.LayoutParams(dp(8), 1))
+            strip.addView(button)
+            tabButtons.add(button)
+        }
+        if (showTabs && sessionsByTab.isNotEmpty() && sessionsByTab.size < MAX_TABS) {
+            val add = InputSurfaceView.roundButton(context, "+", "New console", { addTab() })
+            strip.addView(View(context), LinearLayout.LayoutParams(dp(8), 1))
+            strip.addView(add)
+            tabButtons.add(add)
+        }
+    }
+
+    private fun selectTab(index: Int) {
+        val session = sessionsByTab.getOrNull(index) ?: return
+        activeTab = index
+        terminalSession = session
+        terminalView?.attachSession(session)
+        refreshTabs()
+        registerTerminalPid(session)
+        terminalView?.requestFocus()
+        showKeyboard()
+    }
+
+    private fun addTab() {
+        if (sessionsByTab.size >= MAX_TABS) return
+        val id = sessionsByTab.size
+        val session = SessionTerminal.create(id, TerminalClient()) ?: return
+        if (keepShell) SessionTerminal.keep(id, session)
+        sessionsByTab.add(session)
+        selectTab(sessionsByTab.lastIndex)
     }
 
     fun close() {
@@ -125,12 +180,15 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
             (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
                 .hideSoftInputFromWindow(view.windowToken, 0)
         }
-        val session = terminalSession
-        if (!keepShell || session?.isRunning != true) {
-            val pid = terminalPid.takeIf { it > 1 } ?: (session?.pid ?: -1)
-            if (pid > 1) SessionService.stopTerminalProcess(context, pid)
-            SessionTerminal.release(session)
+        val sessions = (sessionsByTab + listOfNotNull(terminalSession)).distinct()
+        sessions.forEach { session ->
+            if (!keepShell || !session.isRunning) {
+                val pid = session.pid.takeIf { it > 1 } ?: terminalPid
+                if (pid > 1) SessionService.stopTerminalProcess(context, pid)
+                SessionTerminal.release(session)
+            }
         }
+        sessionsByTab.clear()
         terminalPid = -1
         terminalSession = null
         terminalView = null
@@ -146,10 +204,20 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
         }
         override fun onTitleChanged(changedSession: TerminalSession) = Unit
         override fun onSessionFinished(finishedSession: TerminalSession) {
-            val pid = terminalPid.takeIf { it > 1 } ?: finishedSession.pid
+            val pid = finishedSession.pid.takeIf { it > 1 } ?: terminalPid
             if (pid > 1) SessionService.terminalProcessExited(context, pid)
             SessionTerminal.release(finishedSession)
-            terminalPid = -1
+            val index = sessionsByTab.indexOf(finishedSession)
+            if (index >= 0) {
+                sessionsByTab.removeAt(index)
+                if (index < activeTab) activeTab--
+                if (finishedSession === terminalSession) {
+                    terminalPid = -1
+                    terminalSession = sessionsByTab.getOrNull(activeTab.coerceAtMost(sessionsByTab.lastIndex))
+                    terminalSession?.let { registerTerminalPid(it) }
+                }
+                refreshTabs()
+            }
             terminalView?.onScreenUpdated()
         }
         override fun onCopyTextToClipboard(session: TerminalSession, text: String) {
