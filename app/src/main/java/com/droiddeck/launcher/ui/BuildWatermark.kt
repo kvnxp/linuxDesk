@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.Context
 import androidx.core.content.ContextCompat
-import com.droiddeck.launcher.session.BuildWatermarkSetting
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -24,7 +23,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import java.util.WeakHashMap
-import com.droiddeck.launcher.BuildConfig
 import com.droiddeck.launcher.QuestXrActivity
 
 object BuildWatermark {
@@ -56,22 +54,6 @@ object BuildWatermark {
         }
     }
 
-    internal var lineProvider: () -> List<String>? = { lines() }
-
-    fun lines(
-        pr: Int = BuildConfig.PR_NUMBER,
-        ci: Boolean = BuildConfig.CI_BUILD,
-        commit: String = BuildConfig.SOURCE_COMMIT,
-        title: String = BuildConfig.PR_TITLE,
-        branch: String = BuildConfig.BUILD_BRANCH,
-    ): List<String>? {
-        if (ci && pr <= 0) return null
-        val hash = commit.take(7).ifEmpty { "unknown" }
-        val head = if (pr > 0) "PR-$pr | $hash" else "LOCAL | $hash"
-        val detail = (if (pr > 0) title else branch).trim()
-        return if (detail.isEmpty()) listOf(head) else listOf(head, truncate(detail))
-    }
-
     private fun truncate(text: String) =
         if (text.length <= TITLE_LIMIT) text else text.take(TITLE_LIMIT - 1).trimEnd() + "…"
 
@@ -88,16 +70,6 @@ object BuildWatermark {
             android.Manifest.permission.DUMP,
             null,
             ContextCompat.RECEIVER_EXPORTED,
-        )
-        ContextCompat.registerReceiver(
-            app,
-            object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) { refresh(context) }
-            },
-            IntentFilter(BuildWatermarkSetting.CHANGED),
-            "${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
-            null,
-            ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
@@ -132,16 +104,11 @@ object BuildWatermark {
         val now = SystemClock.elapsedRealtime() / 1000
         val lease = reservation?.takeIf { it.optLong("until") > now }
         if ((lease?.optLong("hidden") ?: 0) > now) return
-        val enabled = prefs.buildWatermarkEnabled(activity)
-        val build = if (enabled) {
-            listOfNotNull(com.droiddeck.launcher.lab.LabOverlay.active?.let { "LAB | ${truncate(it.label)}" })
-        } else emptyList()
-        val active = lease?.takeIf { enabled }
-        val content = build + listOfNotNull(debugLogs)
-        if (content.isEmpty() && active == null) return
+        val content = listOfNotNull(debugLogs)
+        if (content.isEmpty() && lease == null) return
         val margin = (8 * activity.resources.displayMetrics.density).toInt()
         decor.addView(
-            MarkView(activity, content, active).apply { tag = TAG },
+            MarkView(activity, content, lease).apply { tag = TAG },
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,

@@ -67,14 +67,13 @@ class GameDebugLogsExpiryTest {
         assertFalse(SessionPrefs.gameDebugLogsEnabled(context))
     }
 
-    @Test fun badgeShowsWhileOnEvenWithTheBuildWatermarkOff() {
+    @Test fun badgeShowsWhileOn() {
         BuildWatermark.install(context)
-        SessionPrefs.setBuildWatermarkEnabled(context, false)
         val activity = Robolectric.buildActivity(Activity::class.java).setup()
         try {
             assertNull(activity.get().window.decorView.findViewWithTag<View>("build-watermark"))
             setDebugLogs(true)
-            BuildWatermarkSetting.notifyChanged(context)
+            com.droiddeck.launcher.ui.BuildWatermark.refresh(context)
             shadowOf(Looper.getMainLooper()).idle()
             assertNotNull(activity.get().window.decorView.findViewWithTag<View>("build-watermark"))
             SessionPaths.beginOrCurrent(context, "steam")

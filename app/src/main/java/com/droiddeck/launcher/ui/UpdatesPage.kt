@@ -137,26 +137,17 @@ internal fun UpdatesPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
                 SectionLabel(stringResource(R.string.upd_channel))
                 ChannelPicker(u, ua) { StatusPanel(s, u, ua, me, embedded = it) }
             }
-            val testers: @Composable () -> Unit = {
-                SectionLabel(stringResource(R.string.upd_testers), top = 22.dp)
-                ToggleRow(
-                    host, "build-watermark", stringResource(R.string.setup_build_watermark),
-                    stringResource(R.string.setup_build_watermark_hint), s.buildWatermark,
-                ) { a.onBuildWatermark() }
-            }
             if (stacked) {
                 Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                     installed()
                     Box(Modifier.height(18.dp))
                     channel()
-                    testers()
                 }
             } else {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                         installed()
-                        testers()
-                    }
+                        }
                     Column(Modifier.weight(1.15f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                         channel()
                     }

@@ -1679,7 +1679,7 @@ object SessionPrefs {
             oldValue = logsEnabled(context),
             newValue = on,
             newEffective = gameDebugLogsEffective(context, on, gameDebugLogsEnabled(context)),
-        ).also { if (it) BuildWatermarkSetting.notifyChanged(context) }
+        ).also { if (it) com.droiddeck.launcher.ui.BuildWatermark.refresh(context) }
     }
 
     fun gameDebugLogsEnabled(context: Context): Boolean =
@@ -1692,13 +1692,13 @@ object SessionPrefs {
             oldValue = gameDebugLogsEnabled(context),
             newValue = on,
             newEffective = gameDebugLogsEffective(context, logsEnabled(context), on),
-        ).also { if (it) BuildWatermarkSetting.notifyChanged(context) }
+        ).also { if (it) com.droiddeck.launcher.ui.BuildWatermark.refresh(context) }
     }
 
     /** The setting lasts for the session that started with it on; the next session's start republishes the environment. */
     internal fun expireGameDebugLogs(context: Context) {
         prefs(context).edit().putBoolean("gameDebugLogsEnabled", false).apply()
-        runCatching { BuildWatermarkSetting.notifyChanged(context) }
+        runCatching { com.droiddeck.launcher.ui.BuildWatermark.refresh(context) }
     }
 
     private fun setLogPreference(
@@ -1796,13 +1796,6 @@ object SessionPrefs {
 
     fun setVacDiagnostics(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("vac_diagnostics", on).apply()
-    }
-
-    fun buildWatermarkEnabled(context: Context): Boolean =
-        BuildWatermarkSetting.enabled(context)
-
-    fun setBuildWatermarkEnabled(context: Context, on: Boolean) {
-        BuildWatermarkSetting.setEnabled(context, on)
     }
 
     private fun resolutionCap(context: Context, mode: String): Int = prefs(context).getInt("resolutionCap.$mode", 720)
