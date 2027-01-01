@@ -8772,7 +8772,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
         }
         androidx.compose.foundation.layout.Column(
-            Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)
+            Modifier.fillMaxSize().imePadding().background(androidx.compose.ui.graphics.Color.Black)
                 .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
         ) {
             com.droiddeck.launcher.ui.BottomScreenBar(
