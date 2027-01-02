@@ -271,3 +271,45 @@ oficial). La base se instala tal cual y el usuario completa el sistema a mano
   trainers, xbox), apt 50droiddeck, juegos KDE, 1994 paquetes dpkg.
   La base queda en terminal/escritorio genérico con llvmpipe; jugar
   (Steam/Proton/gamescope/GL hardware) exige la imagen DroidDeck.
+
+## 11. Pack de drivers agnóstico (sin publicar nada)
+
+Restricción: en GitLab solo se lee. No se sube ningún artefacto nuevo.
+Fuentes públicas ya disponibles en `droiddeck/DroidDeck-Components`
+(verificado por API, 2027-01-01): imagen `ubuntu-r1-rc9`, `desktop-kde-r3`,
+`steam-proton-arm64-*`, `fex*`, `Dxvk*/Vkd3d-proton`, `component-snapshots-v1`.
+Mesa parcheado y gamescope **no** están sueltos: viven dentro del tarball
+rc9 (y sus fuentes/recetas en este repo: `tools/ubuntu/patches/mesa`,
+`packages-runtime.txt`, `build-debs.sh`).
+
+Objetivo: que cualquier sistema instalado (DroidDeck, Ubuntu base, Debian
+base, Fedora) pueda recibir los drivers gráficos DroidDeck sin depender de
+la imagen completa.
+
+Consumo solo-lectura, en orden de preferencia:
+1. Paquetes sueltos de GitLab cuando existan (fex, proton, dxvk ya lo están).
+2. Extracción desde el tarball rc9 ya espejado: descargar una vez y copiar
+   solo `dri` de Mesa, ICDs Vulkan, `zink`/turnip y `usr/games/gamescope*`.
+   Son ~378 MB de descarga, reutilizable como caché de instalación.
+3. Pack local desde archivo («install from file», patrón ya existente en
+   LinuxArchives): se genera con `build-debs.sh` en esta máquina y nunca
+   sale de aquí.
+
+Aplicación sobre el sistema vivo:
+- Detectar layout: multiarch (`/usr/lib/aarch64-linux-gnu`, Debian/Ubuntu)
+  vs `/usr/lib64` (Fedora); colocar dri/ICD según layout, sobrescribiendo
+  el Mesa de la distro.
+- Compilar objetivos contra la glibc más vieja (Ubuntu 24.04, 2.39) para
+  que corran en Debian 13 (2.41) y Fedora alike.
+- El entorno (llvmpipe solo como fallback, zink/Turnip por hardware) lo fija
+  el script de sesión ya stageado; sin pack, las bases quedan en software.
+
+Fedora como sistema base:
+- Entrada en `distros.json` tipo docker (`registry.fedoraproject.org`),
+  misma ruta ya probada con Debian.
+- Los essentials/escritorios por apt hay que abstraerlos por gestor
+  (apt/dnf): hoy `runBasePackages` genera un script apt fijo. Fedora usa
+  `dnf install -y` y nombres de paquete distintos en algunos casos.
+
+Pendiente de decidir: ¿pack desde GitLab (extracción rc9) una sola vez, o
+primero solo «install from file» local? En ambos casos: nada se publica.
