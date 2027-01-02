@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -137,10 +140,26 @@ class DesktopOnlyActivity : ComponentActivity() {
     private var wzSpeed by mutableStateOf(0L)
     private var wzTotal by mutableStateOf(0L)
     private var wzDownloading by mutableStateOf(false)
+    private var wzPage by mutableIntStateOf(0)
+    private var wzEntries by mutableStateOf<List<com.droiddeck.launcher.runtime.DistroEntry>>(emptyList())
+    private var wzEntryReleases by mutableStateOf<Map<String, LinuxRuntimeInstaller.Release>>(emptyMap())
+    private var wzEntry by mutableStateOf<com.droiddeck.launcher.runtime.DistroEntry?>(null)
+    private var wzDesktopId by mutableStateOf("none")
+    private var wzDesktopOnly by mutableStateOf(false)
+    private var wzReplace by mutableStateOf(false)
+    private var wzDataMode by mutableStateOf<String?>(null)
+    private var wzBackupDone by mutableStateOf(false)
+    private var wzBackupBusy by mutableStateOf(false)
+    private var wzBackupSkipped by mutableStateOf(false)
+    private var wzBackupError by mutableStateOf<String?>(null)
     @Volatile private var sampleTime = 0L
     @Volatile private var sampleBytes = 0L
     @Volatile private var speedEma = 0.0
     @Volatile private var installRunning = false
+    internal var linuxBusy by mutableStateOf(false)
+    internal var linuxStage by mutableStateOf("")
+    internal var linuxPercent by mutableIntStateOf(-1)
+    internal var linuxError by mutableStateOf<String?>(null)
     @Volatile private var cancelToken: com.droiddeck.launcher.core.Downloader.Cancellation? = null
     private var homePage by mutableStateOf<String?>(null)
     private val driversMenu by lazy { DriverMenus(this, Handler(android.os.Looper.getMainLooper())) }
@@ -181,6 +200,19 @@ class DesktopOnlyActivity : ComponentActivity() {
                         cancelling = wzCancelling,
                         downloading = wzDownloading, downloadedBytes = wzDownloaded,
                         totalBytes = wzTotal, speedBytes = wzSpeed,
+                        page = wzPage, entries = wzEntries, releases = wzEntryReleases, entry = wzEntry,
+                        installedDistro = LinuxRuntimeInstaller.installedDistro(this),
+                        installedVersion = LinuxRuntimeInstaller.installedVersion(this),
+                        desktopId = wzDesktopId, hasExisting = runtimeInstalled && wzReplace,
+                        backupDone = wzBackupDone, backupBusy = wzBackupBusy, backupError = wzBackupError,
+                        backupSkipped = wzBackupSkipped, dataMode = wzDataMode,
+                        onSelectDistro = { entry -> selectWizardEntry(entry) },
+                        onSelectDesktop = { wzDesktopId = it },
+                        onCreateBackup = { createWizardBackup() },
+                        onSkipBackup = { wzBackupSkipped = true },
+                        onDataMode = { wzDataMode = it },
+                        onNextPage = { advanceWizardPage() },
+                        onPrevPage = { prevWizardPage() },
                         onInstall = { runWizardInstall() },
                         onCancelInstall = { cancelWizardInstall() },
                         onRetry = { startWizardCheck() },
@@ -199,11 +231,25 @@ class DesktopOnlyActivity : ComponentActivity() {
                         TextButton(onClick = { homePage = "more" }) { Text(stringResource(R.string.common_back)) }
                         FilesPage(onAddGame = {}, modifier = Modifier.weight(1f))
                     }
+                } else if (homePage == "linux") {
+                    Column(Modifier.fillMaxSize()) {
+                        TextButton(onClick = { homePage = "more" }) { Text(stringResource(R.string.common_back)) }
+                        com.droiddeck.launcher.ui.LinuxSystemsPage(
+                            remember(runtimeInstalled, homePage, linuxBusy, linuxStage, linuxPercent) { linuxStubState(this@DesktopOnlyActivity) },
+                            remember { linuxStubActions(this@DesktopOnlyActivity) },
+                            Modifier.weight(1f),
+                            opError = linuxError,
+                        )
+                    }
                 } else {
                     DesktopOnlyScreen(
                         runtimeInstalled = runtimeInstalled, desktopInstalled = desktopInstalled,
                         desktopInterrupted = desktopInterrupted,
-                        onPrimary = { if (runtimeInstalled && desktopInstalled) openDesktop() else openWizard() },
+                        onPrimary = {
+                            if (runtimeInstalled && desktopInstalled) openDesktop()
+                            else if (runtimeInstalled && !desktopInstalled && !desktopInterrupted) openShellTerminal()
+                            else openWizard()
+                        },
                         onSettings = { showSettings = true },
                         onMore = { homePage = "more" },
                     )
@@ -219,8 +265,9 @@ class DesktopOnlyActivity : ComponentActivity() {
     }
 
     private fun refreshStatus() {
-        runtimeInstalled = LinuxRuntime.isInstalled(this)
-        desktopInstalled = DesktopCatalog.desktopInstalled(this)
+        runtimeInstalled = LinuxRuntime.isAnySystemInstalled(this)
+        desktopInstalled = DesktopCatalog.desktopInstalled(this) ||
+            java.io.File(LinuxRuntime.rootDir(this), LinuxRuntimeInstaller.BASE_DESKTOP_FILE).isFile
         desktopInterrupted = !desktopInstalled &&
             DesktopCatalog.interrupted(this).any { it.id == DesktopCatalog.DESKTOP_ID }
     }
@@ -334,7 +381,7 @@ class DesktopOnlyActivity : ComponentActivity() {
     }
 
     private fun openShellTerminal() {
-        if (!LinuxRuntime.isInstalled(this)) {
+        if (!LinuxRuntime.isAnySystemInstalled(this)) {
             openWizard()
             return
         }
@@ -344,9 +391,71 @@ class DesktopOnlyActivity : ComponentActivity() {
         )
     }
 
-    private fun openWizard() {
+    private fun openWizard(replace: Boolean = false) {
+        wzReplace = replace
+        wzDesktopOnly = false
+        wzPage = 0
+        wzDataMode = null
+        wzBackupDone = false
+        wzBackupBusy = false
+        wzBackupSkipped = false
+        wzBackupError = null
+        wzEntry = null
+        wzDesktopId = "none"
         showWizard = true
         startWizardCheck()
+    }
+
+    internal fun openDesktopWizard() {
+        if (installRunning || LinuxRuntimeInstaller.isBusy()) return
+        wzReplace = false
+        wzDesktopOnly = true
+        wzPage = 1
+        showWizard = true
+        startWizardCheck()
+    }
+
+    internal fun openInstallWizard() = openWizard(replace = true)
+
+    private fun selectWizardEntry(entry: com.droiddeck.launcher.runtime.DistroEntry) {
+        wzEntry = entry
+        wzDesktopId = entry.defaultDesktop
+        wzRuntimeSize = wzEntryReleases[entry.id]?.size ?: entry.pinnedSize
+    }
+
+    private fun wizardShowsData() = wzReplace && runtimeInstalled
+
+    private fun advanceWizardPage() {
+        wzPage = when (wzPage) {
+            0 -> 1
+            1 -> if (!wzDesktopOnly && wizardShowsData()) 2 else 3
+            else -> (wzPage + 1).coerceAtMost(3)
+        }
+    }
+
+    private fun prevWizardPage() {
+        wzPage = when (wzPage) {
+            3 -> if (wzDesktopOnly || !wizardShowsData()) 1 else 2
+            2 -> 1
+            else -> (wzPage - 1).coerceAtLeast(0)
+        }
+    }
+
+    private fun createWizardBackup() {
+        if (wzBackupBusy) return
+        wzBackupBusy = true
+        wzBackupError = null
+        Thread({
+            val problem = runCatching {
+                com.droiddeck.launcher.runtime.LinuxArchives.createBackup(
+                    this, com.droiddeck.launcher.runtime.LinuxArchives.Format.TAR_ZST,
+                ) { _, _ -> }
+            }.getOrElse { it.message ?: it.javaClass.simpleName }
+            runOnUiThread {
+                wzBackupBusy = false
+                if (problem == null) wzBackupDone = true else wzBackupError = problem
+            }
+        }, "wizard-backup").start()
     }
 
     private fun startWizardCheck() {
@@ -358,18 +467,56 @@ class DesktopOnlyActivity : ComponentActivity() {
         wzRuntimeDone = runtimeInstalled
         wzDesktopDone = desktopInstalled
         Thread({
-            val release = runCatching { LinuxRuntimeInstaller.fetchRelease() }.getOrNull()
+            val entries = runCatching { com.droiddeck.launcher.runtime.DistroCatalog.load(this) }.getOrDefault(emptyList())
+            val releases = mutableMapOf<String, LinuxRuntimeInstaller.Release>()
+            var catalogProblem: String? = null
+            for (entry in entries) {
+                when (entry.kind) {
+                    LinuxRuntimeInstaller.KIND_DOCKER -> {
+                        val image = entry.dockerImage
+                        val resolved = if (image == null) null else runCatching {
+                            com.droiddeck.launcher.runtime.DockerRegistry.resolve(image)
+                        }.getOrNull()
+                        if (resolved != null) {
+                            releases[entry.id] = LinuxRuntimeInstaller.Release(
+                                entry.version, "", "", com.droiddeck.launcher.runtime.DockerRegistry.totalSize(resolved),
+                                entry.id, entry.kind, "zst", image,
+                            )
+                        }
+                    }
+                    LinuxRuntimeInstaller.KIND_IMAGE -> {
+                        val fetched = runCatching { LinuxRuntimeInstaller.fetchDistroRelease(entry.id) }.getOrNull()
+                        if (fetched != null) releases[entry.id] = fetched
+                        else {
+                            catalogProblem = LinuxRuntimeInstaller.catalogError()
+                            if (entry.pinnedUrl != null) releases[entry.id] = entry.pinnedRelease()
+                        }
+                    }
+                    else -> releases[entry.id] = entry.pinnedRelease()
+                }
+            }
             val entrySize = DesktopCatalog.desktopEntry(this).size
             val online = isOnline()
             val free = runCatching { android.os.StatFs(filesDir.path).availableBytes }.getOrDefault(0L)
             runOnUiThread {
-                wzRuntimeSize = release?.size ?: 0L
+                wzEntries = entries
+                wzEntryReleases = releases
+                val preferred = entries.firstOrNull { it.recommended } ?: entries.firstOrNull()
+                if (wzDesktopOnly) {
+                    val installedId = LinuxRuntimeInstaller.installedDistro(this@DesktopOnlyActivity)
+                    wzEntry = entries.firstOrNull { it.id == installedId } ?: preferred
+                    wzDesktopId = wzEntry?.desktops?.firstOrNull()?.id ?: "none"
+                } else if (wzEntry == null || entries.none { it.id == wzEntry?.id }) {
+                    wzEntry = preferred
+                    wzDesktopId = preferred?.defaultDesktop ?: "none"
+                }
+                wzRuntimeSize = wzEntry?.let { releases[it.id]?.size ?: it.pinnedSize } ?: 0L
                 wzDesktopSize = entrySize
                 wzOnline = online
                 wzFreeBytes = free
                 wzPhase = WzPhase.READY
-                if (release == null) {
-                    wzError = LinuxRuntimeInstaller.catalogError() ?: getString(R.string.user_apps_download_failed)
+                if (releases.isEmpty()) {
+                    wzError = catalogProblem ?: getString(R.string.user_apps_download_failed)
                 }
             }
         }, "wizard-check").start()
@@ -409,8 +556,50 @@ class DesktopOnlyActivity : ComponentActivity() {
             }
         }
 
+    private fun linuxProgress(): LinuxRuntimeInstaller.ProgressListener =
+        object : LinuxRuntimeInstaller.ProgressListener {
+            override fun onProgress(stage: String, percent: Int) {
+                runOnUiThread { linuxStage = stage; linuxPercent = percent }
+            }
+        }
+
+    internal fun linuxRuntimeAction(clean: Boolean) {
+        if (installRunning || LinuxRuntimeInstaller.isBusy()) { linuxError = getString(R.string.linux_close_session_first); return }
+        if (com.droiddeck.launcher.session.SessionState.running) { linuxError = getString(R.string.linux_close_session_first); return }
+        installRunning = true; linuxBusy = true; linuxError = null; linuxStage = ""; linuxPercent = -1
+        Thread({
+            var problem: String? = null
+            try {
+                val release = LinuxRuntimeInstaller.fetchRelease()
+                problem = if (release == null) LinuxRuntimeInstaller.catalogError()
+                    else if (LinuxRuntimeInstaller.install(this, release, clean, linuxProgress())) null
+                    else LinuxRuntimeInstaller.installError()
+            } catch (e: Exception) { problem = e.message }
+            runOnUiThread { installRunning = false; linuxBusy = false; linuxError = problem; refreshStatus(); homePage = "linux" }
+        }, "linux-runtime").start()
+    }
+
+    internal fun linuxRemoveRuntime() {
+        if (installRunning || LinuxRuntimeInstaller.isBusy()) { linuxError = getString(R.string.linux_close_session_first); return }
+        if (com.droiddeck.launcher.session.SessionState.running) { linuxError = getString(R.string.linux_close_session_first); return }
+        val removal = LinuxRuntimeInstaller.beginUninstall(this)
+        if (removal == null) { linuxError = getString(R.string.linux_close_session_first); return }
+        com.droiddeck.launcher.runtime.RuntimeAutoUpdate.seed(this)
+        installRunning = true; linuxBusy = true; linuxError = null; linuxStage = ""; linuxPercent = -1
+        Thread({
+            var problem: String? = null
+            try { if (!removal.run(linuxProgress())) problem = LinuxRuntimeInstaller.removalError() } catch (e: Exception) { problem = e.message }
+            runOnUiThread { installRunning = false; linuxBusy = false; linuxError = problem; refreshStatus(); homePage = "linux" }
+        }, "linux-remove").start()
+    }
+
     private fun runWizardInstall() {
         if (installRunning || LinuxRuntimeInstaller.isBusy()) return
+        if (com.droiddeck.launcher.session.SessionState.running) {
+            wzPhase = WzPhase.ERROR
+            wzError = getString(R.string.linux_close_session_first)
+            return
+        }
         installRunning = true
         wzPhase = WzPhase.RUNNING
         wzError = null
@@ -430,23 +619,31 @@ class DesktopOnlyActivity : ComponentActivity() {
             var problem: String? = null
             var cancelled = false
             try {
-                if (!LinuxRuntime.isInstalled(this)) {
+                val entry = wzEntry
+                val release = entry?.let { wzEntryReleases[it.id] } ?: entry?.pinnedRelease()
+                    ?: LinuxRuntimeInstaller.fetchRelease()
+                val desktop = entry?.desktops?.firstOrNull { it.id == wzDesktopId }
+                val skipRuntime = !wzReplace && LinuxRuntime.isAnySystemInstalled(this)
+                if (!skipRuntime) {
                     runOnUiThread { wzStep = "runtime" }
-                    val release = LinuxRuntimeInstaller.fetchRelease()
                     problem = if (release == null) {
                         LinuxRuntimeInstaller.catalogError()
                     } else {
-                        val ok = LinuxRuntimeInstaller.install(this, release, listenerFor())
+                        val ok = LinuxRuntimeInstaller.install(this, release, wzDataMode == "clean", listenerFor())
                         if (ok) null else LinuxRuntimeInstaller.installError()
                     }
                     if (problem == null) runOnUiThread { wzRuntimeDone = true }
                 }
-                if (problem == null && !DesktopCatalog.desktopInstalled(this)) {
+                if (problem == null && entry != null && entry.isBase()) {
+                    problem = runBasePackages(entry, desktop)
+                }
+                if (problem == null && desktop?.kind == "pack" && !DesktopCatalog.desktopInstalled(this)) {
                     runOnUiThread {
                         wzStep = "desktop"; wzPercent = -1; wzDownloaded = 0L; wzSpeed = 0L
                         sampleTime = 0L; sampleBytes = 0L; speedEma = 0.0
                     }
-                    problem = DesktopCatalog.install(this, DesktopCatalog.desktopEntry(this), token, listenerFor())
+                    val token2 = token
+                    problem = DesktopCatalog.install(this, DesktopCatalog.desktopEntry(this), token2, listenerFor())
                     cancelled = token.getAsBoolean()
                     if (problem == null) runOnUiThread { wzDesktopDone = true }
                 }
@@ -471,6 +668,51 @@ class DesktopOnlyActivity : ComponentActivity() {
         }, "wizard-install").start()
     }
 
+    /** Essentials (+ chosen desktop) via apt inside the freshly installed base. Returns an error or null. */
+    private fun runBasePackages(
+        entry: com.droiddeck.launcher.runtime.DistroEntry,
+        desktop: com.droiddeck.launcher.runtime.DesktopChoice?,
+    ): String? {
+        val packages = (entry.essentials + listOfNotNull(desktop?.apt)).distinct()
+        if (packages.isEmpty()) return null
+        runOnUiThread { wzStep = "desktop"; wzPercent = -1 }
+        val script = "mkdir -p /etc/apt/apt.conf.d && printf 'APT::Sandbox::User \"root\";\\n' > /etc/apt/apt.conf.d/50droiddeckbase" +
+            " && apt-get -o Acquire::Check-Valid-Until=false update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends " +
+            packages.joinToString(" ")
+        var lastLine = ""
+        val rc = com.droiddeck.launcher.runtime.GuestCommand.run(this, listOf("/bin/bash", "-c", script), true) { line ->
+            val clipped = line.trim().take(140)
+            if (clipped.isNotEmpty()) {
+                lastLine = clipped
+                runOnUiThread { wzStage = clipped }
+            }
+        }
+        if (rc != 0) return if (lastLine.isEmpty()) "apt exited $rc" else "apt: $lastLine"
+        if (desktop != null && desktop.launch != null) {
+            val root = LinuxRuntime.rootDir(this)
+            val launcher = java.io.File(root, "usr/local/bin/droiddeck-base-desktop")
+            launcher.parentFile?.mkdirs()
+            val needsX = desktop.launch != null &&
+                !desktop.launch!!.contains("startplasma") && !desktop.launch!!.contains("gnome-session")
+            val software = "export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=llvmpipe\n" +
+                "export KWIN_COMPOSE=Q QT_QUICK_BACKEND=software\n"
+            val body = if (needsX) {
+                "#!/bin/bash\n" + software + "export DISPLAY=\${DISPLAY:-:0}\n" +
+                    "[ -e /tmp/.X11-unix/X0 ] || { command -v Xwayland >/dev/null && Xwayland \$DISPLAY & sleep 1; }\n" +
+                    "exec " + desktop.launch + "\n"
+            } else {
+                "#!/bin/bash\n" + software + "exec " + desktop.launch + "\n"
+            }
+            val written = runCatching {
+                java.io.FileOutputStream(launcher).use { it.write(body.toByteArray()) }
+                launcher.setExecutable(true, false)
+                java.io.File(root, LinuxRuntimeInstaller.BASE_DESKTOP_FILE).writeText(desktop.id)
+            }.isSuccess
+            if (!written) return "cannot write the desktop launcher"
+        }
+        return null
+    }
+
     private fun cancelWizardInstall() {
         wzCancelling = true
         cancelToken?.cancel()
@@ -491,7 +733,7 @@ private fun StatusRow(label: String, state: String, ok: Boolean) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, color = MaterialTheme.colorScheme.onBackground)
+        Text(label, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f).padding(end = 12.dp))
         Text(
             state,
             color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -504,11 +746,18 @@ private fun DesktopOnlyScreen(
     runtimeInstalled: Boolean, desktopInstalled: Boolean, desktopInterrupted: Boolean,
     onPrimary: () -> Unit, onSettings: () -> Unit, onMore: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text("LinuxDesk", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tall = maxHeight > 500.dp
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (tall) Spacer(Modifier.height(48.dp))
+            Column(
+                Modifier.widthIn(max = 520.dp).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
         val cardShape = RoundedCornerShape(16.dp)
         Column(
             Modifier.fillMaxWidth().clip(cardShape).background(MaterialTheme.colorScheme.surface)
@@ -537,7 +786,7 @@ private fun DesktopOnlyScreen(
             runtimeInstalled && desktopInstalled -> stringResource(R.string.home_open_desktop)
             desktopInterrupted -> stringResource(R.string.home_continue_install)
             !runtimeInstalled -> stringResource(R.string.home_install_all)
-            else -> stringResource(R.string.home_install_desktop)
+            else -> stringResource(R.string.home_open_terminal)
         }
         Button(onClick = onPrimary, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text(primary)
@@ -547,6 +796,8 @@ private fun DesktopOnlyScreen(
         }
         OutlinedButton(onClick = onMore, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text(stringResource(R.string.rail_more))
+        }
+            }
         }
     }
 }
@@ -575,20 +826,20 @@ private fun MoreGridPage(onOpen: (String) -> Unit, onBack: () -> Unit) {
             val gap = 12.dp
             val columns = ((maxWidth + gap) / (160.dp + gap)).toInt().coerceIn(2, 5)
             Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                listOf("storage", "files", "terminal").chunked(columns).forEach { row ->
+                listOf("storage", "files", "terminal", "linux").chunked(columns).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                         row.forEach { key ->
                             val (label, icon) = railLabelIcon(key)
                             val shape = RoundedCornerShape(18.dp)
                             Box(
-                                Modifier.weight(1f).clip(shape).background(MaterialTheme.colorScheme.surface)
+                                Modifier.weight(1f).height(112.dp).clip(shape).background(MaterialTheme.colorScheme.surface)
                                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-                                    .clickable { onOpen(key) }.padding(20.dp),
+                                    .clickable { onOpen(key) }.padding(horizontal = 12.dp, vertical = 20.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Icon(icon, contentDescription = null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurface)
-                                    Text(stringResource(label), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+                                    Text(stringResource(label), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                 }
                             }
                         }
@@ -601,6 +852,30 @@ private fun MoreGridPage(onOpen: (String) -> Unit, onBack: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
     }
 }
+
+private fun linuxStubState(activity: DesktopOnlyActivity): FrontEndState = FrontEndState(
+    installed = com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.installedVersion(activity),
+    ready = com.droiddeck.launcher.runtime.LinuxRuntime.isAnySystemInstalled(activity),
+    available = null, busy = activity.linuxBusy, stage = activity.linuxStage, percent = activity.linuxPercent,
+    desktopInstalled = DesktopCatalog.desktopInstalled(activity),
+    offlineAccount = null, frameGenLabel = "", romsDir = null,
+    logsEnabled = SessionPrefs.logsEnabled(activity),
+    steamGames = emptyList(), emulators = emptyList(), running = null,
+    sessionRunning = com.droiddeck.launcher.session.SessionState.running,
+    removalPending = LinuxRuntimeInstaller.hasRemovalPending(activity),
+)
+
+private fun linuxStubActions(activity: DesktopOnlyActivity): FrontEndActions = FrontEndActions(
+    onPlay = {}, onPlayDesktopUi = {}, onSteamGame = { _ -> }, onDesktop = {}, onEmulator = { _ -> },
+    onRom = { _ -> }, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
+    onInstallPackage = { _ -> }, onRemovePackage = { _ -> },
+    onRuntime = { activity.openInstallWizard() },
+    onInstallDesktopEnv = { activity.openDesktopWizard() },
+    onRuntimeClean = { activity.linuxRuntimeAction(clean = true) },
+    onRemoveRuntime = { activity.linuxRemoveRuntime() },
+    onFrameGenPick = { _ -> }, onProtons = {}, onComponents = { _ -> }, onPerformance = {},
+    onRoms = {}, onFiles = {}, onLogs = {}, onSetPhantomProcessLimit = { _, _ -> },
+)
 
 private fun storageStubState(context: android.content.Context): FrontEndState = FrontEndState(
     installed = null, ready = false, available = null, busy = false, stage = "", percent = -1,
@@ -634,11 +909,28 @@ private fun DesktopWizardScreen(
     runtimeSize: Long, desktopSize: Long, freeBytes: Long, online: Boolean,
     runtimeDone: Boolean, desktopDone: Boolean, cancelling: Boolean,
     downloading: Boolean, downloadedBytes: Long, totalBytes: Long, speedBytes: Long,
+    page: Int = 3, entries: List<com.droiddeck.launcher.runtime.DistroEntry> = emptyList(),
+    releases: Map<String, LinuxRuntimeInstaller.Release> = emptyMap(),
+    entry: com.droiddeck.launcher.runtime.DistroEntry? = null, installedDistro: String? = null,
+    installedVersion: String? = null, desktopId: String = "none", hasExisting: Boolean = false,
+    backupDone: Boolean = false, backupBusy: Boolean = false, backupError: String? = null,
+    backupSkipped: Boolean = false, dataMode: String? = null,
+    onSelectDistro: (com.droiddeck.launcher.runtime.DistroEntry) -> Unit = {},
+    onSelectDesktop: (String) -> Unit = {}, onCreateBackup: () -> Unit = {},
+    onSkipBackup: () -> Unit = {}, onDataMode: (String) -> Unit = {},
+    onNextPage: () -> Unit = {}, onPrevPage: () -> Unit = {},
     onInstall: () -> Unit, onCancelInstall: () -> Unit, onRetry: () -> Unit,
     onOpenDesktop: () -> Unit, onClose: () -> Unit,
 ) {
     androidx.activity.compose.BackHandler(enabled = phase != WzPhase.RUNNING) { onClose() }
-    val neededBytes = runtimeSize + desktopSize + 4L * 1_073_741_824L
+    val desktopChoice = entry?.desktops?.firstOrNull { it.id == desktopId }
+    val wantDesktop = desktopChoice != null
+    val desktopBytes = when (desktopChoice?.kind) {
+        "pack" -> desktopSize
+        "apt" -> 2L * 1_073_741_824L
+        else -> 0L
+    }
+    val neededBytes = runtimeSize + desktopBytes + 4L * 1_073_741_824L
     val spaceOk = neededBytes > 0 && freeBytes >= neededBytes
     val canInstall = phase == WzPhase.READY && online && spaceOk && error == null
     Column(
@@ -685,7 +977,45 @@ private fun DesktopWizardScreen(
                 )
             }
             WzPhase.READY -> {
+                if (page == 0) {
+                    com.droiddeck.launcher.ui.LinuxDistroStep(
+                        entries = entries, releases = releases, selectedId = entry?.id,
+                        installedDistro = installedDistro, installedVersion = installedVersion,
+                        error = error, onSelect = onSelectDistro, onContinue = onNextPage, onClose = onClose,
+                    )
+                    if (entries.isEmpty() && error != null) {
+                        TextButton(onClick = onRetry, modifier = Modifier.padding(top = 8.dp)) {
+                            Text(stringResource(R.string.wizard_retry))
+                        }
+                    }
+                } else if (page == 1) {
+                    com.droiddeck.launcher.ui.LinuxDesktopStep(
+                        desktops = entry?.desktops.orEmpty(), selectedId = desktopId,
+                        onSelect = onSelectDesktop,
+                        onContinue = onNextPage, onBack = onPrevPage,
+                    )
+                } else if (page == 2 && hasExisting) {
+                    com.droiddeck.launcher.ui.LinuxDataStep(
+                        backupDone = backupDone, backupBusy = backupBusy, backupError = backupError,
+                        backupSkipped = backupSkipped, dataMode = dataMode,
+                        onCreateBackup = onCreateBackup, onSkipBackup = onSkipBackup,
+                        onMode = onDataMode, onContinue = onNextPage, onBack = onPrevPage,
+                    )
+                } else {
                 Column(modifier = Modifier.fillMaxWidth().padding(top = 24.dp)) {
+                    if (entry != null) {
+                        Text(stringResource(R.string.wizard_confirm_system) + ": " + entry.name +
+                            (releases[entry.id]?.version?.let { " · $it" } ?: ""),
+                            color = MaterialTheme.colorScheme.onBackground)
+                        Text(stringResource(R.string.wizard_confirm_desktop) + ": " +
+                            (desktopChoice?.name ?: stringResource(R.string.wizard_desktop_none)),
+                            color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(top = 8.dp))
+                        if (hasExisting) {
+                            Text(stringResource(R.string.wizard_confirm_data) + ": " + stringResource(
+                                if (dataMode == "clean") R.string.wizard_data_clean else R.string.wizard_data_conserve),
+                                color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(top = 8.dp))
+                        }
+                    }
                     Text(
                         (if (online) "✓ " else "✕ ") + stringResource(R.string.wizard_requirement_network),
                         color = if (online) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.error,
@@ -710,8 +1040,14 @@ private fun DesktopWizardScreen(
                 Button(onClick = onInstall, enabled = canInstall, modifier = Modifier.padding(top = 24.dp)) {
                     Text(stringResource(R.string.wizard_install_button))
                 }
+                if (page == 3) {
+                    TextButton(onClick = onPrevPage, modifier = Modifier.padding(top = 8.dp)) {
+                        Text(stringResource(R.string.common_back))
+                    }
+                }
                 TextButton(onClick = onClose, modifier = Modifier.padding(top = 8.dp)) {
                     Text(stringResource(R.string.wizard_close))
+                }
                 }
             }
             WzPhase.RUNNING -> {
@@ -752,7 +1088,7 @@ private fun DesktopWizardScreen(
             }
             WzPhase.DONE -> {
                 Text(
-                    stringResource(R.string.wizard_done),
+                    stringResource(when { desktopChoice?.kind == "pack" -> R.string.wizard_done; wantDesktop -> R.string.wizard_done_base_desktop; else -> R.string.wizard_done_runtime }),
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(top = 24.dp),
                 )
@@ -815,199 +1151,7 @@ private fun copyUriToCache(context: android.content.Context, uri: android.net.Ur
 }
 
 @Composable
-private fun LinuxSettingsSection() {
-    val context = LocalContext.current
-    val activity = context as ComponentActivity
-    val host = rememberMenuHost()
-    var keep by remember { mutableStateOf(SessionPrefs.keepInstallArchives(context)) }
-    var format by remember { mutableStateOf(LinuxArchives.Format.TAR_ZST) }
-    var busy by remember { mutableStateOf(false) }
-    var stage by remember { mutableStateOf("") }
-    var percent by mutableIntStateOf(-1)
-    var error by remember { mutableStateOf<String?>(null) }
-    var refresh by mutableIntStateOf(0)
-    var pendingAction by remember { mutableStateOf("") }
-    var pendingRestore by remember { mutableStateOf<java.io.File?>(null) }
-
-    fun runOp(op: ((String, Int) -> Unit) -> String?) {
-        if (busy) return
-        busy = true
-        error = null
-        stage = ""
-        percent = -1
-        val progress: (String, Int) -> Unit = { s, p -> activity.runOnUiThread { stage = s; percent = p } }
-        Thread({
-            val problem = try { op(progress) } catch (e: Exception) { e.message ?: e.javaClass.simpleName }
-            activity.runOnUiThread {
-                busy = false
-                error = problem
-                refresh++
-            }
-        }, "linux-archives").start()
-    }
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val action = pendingAction
-        pendingAction = ""
-        if (uri == null || action.isEmpty()) return@rememberLauncherForActivityResult
-        runOp { progress ->
-            val tmp = copyUriToCache(context, uri, action)
-                ?: return@runOp context.getString(R.string.user_apps_download_failed)
-            when (action) {
-                "runtime" -> LinuxArchives.installRuntimeFile(context, tmp, progress)
-                "desktop" -> LinuxArchives.installDesktopFile(context, tmp, progress)
-                "backup" -> LinuxArchives.restoreBackup(context, tmp, progress)
-                else -> null
-            }
-        }
-    }
-    fun pick(action: String) {
-        pendingAction = action
-        picker.launch(arrayOf("*/*"))
-    }
-
-    val root = remember(refresh) { LinuxArchives.storageRoot(context) }
-    val runtimeFiles = remember(refresh) { LinuxArchives.storedFiles(LinuxArchives.runtimeDir(context)) }
-    val desktopFiles = remember(refresh) { LinuxArchives.storedFiles(LinuxArchives.desktopDir(context)) }
-    val backups = remember(refresh) { LinuxArchives.listBackups(context) }
-    val installed = remember(refresh) { LinuxRuntime.isInstalled(context) }
-    val dateFormat = remember { java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()) }
-
-    pendingRestore?.let { file ->
-        AlertDialog(
-            onDismissRequest = { pendingRestore = null },
-            title = { Text(stringResource(R.string.linux_restore_title)) },
-            text = { Text(stringResource(R.string.linux_restore_warning) + "\n" + file.name) },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingRestore = null
-                    runOp { progress -> LinuxArchives.restoreBackup(context, file, progress) }
-                }) { Text(stringResource(R.string.linux_restore_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingRestore = null }) { Text(stringResource(R.string.wizard_cancel)) }
-            },
-        )
-    }
-
-    SettingsGroup(stringResource(R.string.linux_files_title)) {
-        SettingsRow(stringResource(R.string.linux_storage_folder), root.absolutePath) {
-            if (AllFilesAccess.missing()) {
-                TextButton(onClick = { AllFilesAccess.open(context) }) {
-                    Text(stringResource(R.string.linux_grant_access))
-                }
-            }
-        }
-        if (AllFilesAccess.missing()) {
-            Text(
-                stringResource(R.string.linux_all_files_needed),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
-        ToggleRow(
-            host, "keepInstallArchives", stringResource(R.string.linux_keep_archives),
-            stringResource(R.string.linux_keep_archives_hint), keep,
-        ) { on -> SessionPrefs.setKeepInstallArchives(context, on); keep = on }
-        SettingsRow(stringResource(R.string.linux_install_runtime_file), null) {
-            TextButton(onClick = { pick("runtime") }, enabled = !busy) {
-                Text(stringResource(R.string.wizard_install_button))
-            }
-        }
-        SettingsRow(stringResource(R.string.linux_install_desktop_file), null) {
-            TextButton(onClick = { pick("desktop") }, enabled = !busy) {
-                Text(stringResource(R.string.wizard_install_button))
-            }
-        }
-        if (runtimeFiles.isEmpty() && desktopFiles.isEmpty()) {
-            Text(
-                stringResource(R.string.linux_no_files),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
-        for (file in runtimeFiles) {
-            SettingsRow(file.name, formatGb(file.length())) {
-                TextButton(onClick = { runOp { p -> LinuxArchives.installRuntimeFile(context, file, p) } }, enabled = !busy) {
-                    Text(stringResource(R.string.wizard_install_button))
-                }
-            }
-        }
-        for (file in desktopFiles) {
-            SettingsRow(file.name, formatGb(file.length())) {
-                TextButton(onClick = { runOp { p -> LinuxArchives.installDesktopFile(context, file, p) } }, enabled = !busy) {
-                    Text(stringResource(R.string.wizard_install_button))
-                }
-            }
-        }
-    }
-    SettingsGroup(stringResource(R.string.linux_backups_title), key = "linux-backups") {
-        Text(
-            stringResource(R.string.linux_backup_hint),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (f in LinuxArchives.Format.values()) {
-                FilterChip(
-                    selected = format == f,
-                    onClick = { format = f },
-                    label = { Text(f.ext) },
-                )
-            }
-        }
-        SettingsRow(stringResource(R.string.linux_create_backup), null) {
-            TextButton(
-                onClick = { runOp { p -> LinuxArchives.createBackup(context, format, p) } },
-                enabled = !busy && installed,
-            ) { Text(stringResource(R.string.linux_create_backup)) }
-        }
-        if (!installed) {
-            Text(
-                stringResource(R.string.linux_nothing_installed),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
-        SettingsRow(stringResource(R.string.linux_choose_backup), null) {
-            TextButton(onClick = { pick("backup") }, enabled = !busy) {
-                Text(stringResource(R.string.linux_choose_backup))
-            }
-        }
-        for (file in backups) {
-            SettingsRow(file.name, formatGb(file.length()) + " · " + dateFormat.format(java.util.Date(file.lastModified()))) {
-                TextButton(onClick = { pendingRestore = file }, enabled = !busy) {
-                    Text(stringResource(R.string.linux_restore))
-                }
-            }
-        }
-    }
-    if (busy) {
-        if (percent >= 0) {
-            androidx.compose.material3.LinearProgressIndicator(
-                progress = { percent / 100f },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-        } else {
-            androidx.compose.material3.LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-        }
-        if (stage.isNotEmpty()) {
-            Text(
-                stage + if (percent >= 0) " ($percent%)" else "",
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-        }
-    }
-    if (error != null) {
-        Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-    }
-}
+private fun LinuxSettingsSection() = com.droiddeck.launcher.ui.LinuxArchivesSection()
 
 private const val PERF_TAB = "desktop-performance"
 private const val LINUX_TAB = "desktop-linux"

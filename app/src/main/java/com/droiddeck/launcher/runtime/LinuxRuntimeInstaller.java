@@ -40,6 +40,14 @@ public final class LinuxRuntimeInstaller {
             "https://raw.githubusercontent.com/Droid-Deck/DroidDeck-Components/main/linuxfs-ubuntu.json";
 
     private static final String VERSION_FILE = ".version";
+    private static final String DISTRO_FILE = ".distro";
+    public static final String BASE_FILE = ".base";
+    public static final String BASE_DESKTOP_FILE = ".base-desktop";
+    public static final String DISTRO_UBUNTU = "ubuntu";
+    public static final String DISTRO_DEBIAN = "debian";
+
+    /** Offered in the install wizard; a distro only appears once its catalog JSON is published. */
+    public static final String[] SUPPORTED_DISTROS = { DISTRO_UBUNTU, DISTRO_DEBIAN };
 
     public enum Step { DOWNLOADING, VERIFYING, OTHER }
 
@@ -51,17 +59,42 @@ public final class LinuxRuntimeInstaller {
         }
     }
 
+    public static final String KIND_IMAGE = "image";
+    public static final String KIND_BASE = "base";
+    public static final String KIND_DOCKER = "docker";
+
     public static final class Release {
         public final String version;
         public final String url;
         public final String sha256;
         public final long size;
+        public final String distro;
+        public final String kind;
+        public final String format;
+        public final String dockerImage;
 
         public Release(String version, String url, String sha256, long size) {
+            this(version, url, sha256, size, DISTRO_UBUNTU);
+        }
+
+        public Release(String version, String url, String sha256, long size, String distro) {
+            this(version, url, sha256, size, distro, KIND_IMAGE, "zst", null);
+        }
+
+        public Release(String version, String url, String sha256, long size, String distro,
+                       String kind, String format, String dockerImage) {
             this.version = version;
             this.url = url;
             this.sha256 = sha256;
             this.size = size;
+            this.distro = distro == null || distro.isEmpty() ? DISTRO_UBUNTU : distro;
+            this.kind = kind == null || kind.isEmpty() ? KIND_IMAGE : kind;
+            this.format = format == null || format.isEmpty() ? "zst" : format;
+            this.dockerImage = dockerImage;
+        }
+
+        public boolean isBase() {
+            return KIND_BASE.equals(kind) || KIND_DOCKER.equals(kind);
         }
     }
 
@@ -88,42 +121,79 @@ public final class LinuxRuntimeInstaller {
     private LinuxRuntimeInstaller() {}
 
     public static String installedVersion(Context context) {
-        return LinuxRuntime.isInstalled(context) ? rootfsVersion(context) : null;
+        return LinuxRuntime.isAnySystemInstalled(context) ? rootfsVersion(context) : null;
+    }
+
+    /** Absent on systems installed before distro identity existed: those are the Ubuntu image. */
+    public static String installedDistro(Context context) {
+        if (!LinuxRuntime.isAnySystemInstalled(context)) return null;
+        String v = readMarker(new File(LinuxRuntime.rootDir(context), DISTRO_FILE));
+        return v == null || v.isEmpty() ? DISTRO_UBUNTU : v;
     }
 
     private static String rootfsVersion(Context context) {
-        File marker = new File(LinuxRuntime.rootDir(context), VERSION_FILE);
+        return readMarker(new File(LinuxRuntime.rootDir(context), VERSION_FILE));
+    }
+
+    private static String readMarker(File marker) {
         if (!marker.isFile()) return null;
         String v = FileUtils.readString(marker);
         return v == null ? null : v.trim();
     }
 
-    private static String catalogUrl() {
-        if (!com.droiddeck.launcher.BuildConfig.DEBUG) return CATALOG_URL;
-        try {
-            Object value = Class.forName("android.os.SystemProperties").getMethod("get", String.class)
-                    .invoke(null, "debug.droiddeck.linuxfs");
-            if (value instanceof String && ((String) value).startsWith("http")) return (String) value;
-        } catch (ReflectiveOperationException e) {
-            Log.w(TAG, "catalog override: " + e);
+    static String catalogUrlFor(String distro) {
+        String base = CATALOG_URL.substring(0, CATALOG_URL.lastIndexOf('/') + 1);
+        return base + "linuxfs-" + distro + ".json";
+    }
+
+    private static String catalogUrl(String distro) {
+        if (com.droiddeck.launcher.BuildConfig.DEBUG && DISTRO_UBUNTU.equals(distro)) {
+            try {
+                Object value = Class.forName("android.os.SystemProperties").getMethod("get", String.class)
+                        .invoke(null, "debug.droiddeck.linuxfs");
+                if (value instanceof String && ((String) value).startsWith("http")) return (String) value;
+            } catch (ReflectiveOperationException e) {
+                Log.w(TAG, "catalog override: " + e);
+            }
         }
-        return CATALOG_URL;
+        return catalogUrlFor(distro);
     }
 
     // Android refuses network to an app that is only just starting, and remembers the failed name lookup for two seconds.
     private static final long LOOKUP_MEMORY_MS = 2_500;
 
     public static Release fetchRelease() {
-        String url = catalogUrl();
-        Release release = fetchRelease(url);
+        return fetchDistroRelease(DISTRO_UBUNTU);
+    }
+
+    public static Release fetchDistroRelease(String distro) {
+        String url = catalogUrl(distro);
+        Release release = fetchRelease(url, distro);
         if (release != null) return release;
         SystemClock.sleep(LOOKUP_MEMORY_MS);
-        return fetchRelease(url);
+        return fetchRelease(url, distro);
+    }
+
+    /** An update only exists within the installed distro: versions of other distros are unrelated. */
+    public static boolean hasUpdate(Context context, Release release) {
+        if (release == null || !LinuxRuntime.isInstalled(context)) return false;
+        String distro = installedDistro(context);
+        return distro != null && distro.equals(release.distro) && !release.version.equals(installedVersion(context));
+    }
+
+    /** [availableVersion] comes from the default (Ubuntu) catalog, so it only applies to that distro. */
+    public static boolean isUpdateAvailable(Context context, String availableVersion) {
+        return availableVersion != null && DISTRO_UBUNTU.equals(installedDistro(context))
+                && !availableVersion.equals(installedVersion(context));
     }
 
     public static String catalogError() { return CATALOG_ERROR.get(); }
 
     static Release fetchRelease(String catalogUrl) {
+        return fetchRelease(catalogUrl, DISTRO_UBUNTU);
+    }
+
+    static Release fetchRelease(String catalogUrl, String distro) {
         CATALOG_ERROR.remove();
         String body = Downloader.downloadString(catalogUrl);
         if (body == null) return catalogFailed(Downloader.lastFailure());
@@ -136,7 +206,8 @@ public final class LinuxRuntimeInstaller {
             if (version.isEmpty() || url.isEmpty() || sha256.isEmpty()) {
                 return catalogFailed("catalog lacks version, url or sha256");
             }
-            return new Release(version, url, sha256, json.optLong("size", 0L));
+            String id = json.optString("distro", "");
+            return new Release(version, url, sha256, json.optLong("size", 0L), id.isEmpty() ? distro : id);
         } catch (Exception e) {
             return catalogFailed("invalid catalog: " + e);
         }
@@ -151,6 +222,11 @@ public final class LinuxRuntimeInstaller {
     private static final String USER_DATA = "root";
 
     public static boolean install(Context context, Release release, ProgressListener listener) {
+        return install(context, release, false, listener);
+    }
+
+    /** [clean] discards the previous system's user paths instead of carrying them into the new one. */
+    public static boolean install(Context context, Release release, boolean clean, ProgressListener listener) {
         Job job;
         boolean owner;
         synchronized (JOB_LOCK) {
@@ -193,12 +269,12 @@ public final class LinuxRuntimeInstaller {
                 }
             };
             boolean desktop = DesktopCatalog.INSTANCE.desktopInstalled(app);
-            if (packsOnly(app, release, progress)) {
+            if (!clean && !release.isBase() && packsOnly(app, release, progress)) {
                 job.ok = true;
                 return true;
             }
-            job.ok = installOnce(app, release, progress);
-            if (job.ok && desktop) keepDesktop(app, progress);
+            job.ok = installOnce(app, release, clean, progress);
+            if (job.ok && desktop && !clean && DISTRO_UBUNTU.equals(release.distro)) keepDesktop(app, progress);
             return job.ok;
         } finally {
             CURRENT_INSTALL.remove();
@@ -347,7 +423,29 @@ public final class LinuxRuntimeInstaller {
         String version = release.version.replaceAll("[^A-Za-z0-9._-]", "_");
         String sum = release.sha256.replaceAll("[^A-Za-z0-9]", "");
         if (sum.length() > 12) sum = sum.substring(0, 12);
-        return "linuxfs-" + version + "-" + sum + ".tar.zst";
+        String ext = "xz".equals(release.format) ? "tar.xz" : "gz".equals(release.format) ? "tar.gz" : "tar.zst";
+        return "linuxfs-" + version + "-" + sum + "." + ext;
+    }
+
+    static boolean isValidBase(File staging) {
+        return new File(staging, "bin/bash").exists() || new File(staging, "usr/bin/bash").exists();
+    }
+
+    private static boolean injectSessionScript(Context context, File staging) {
+        try {
+            File binDir = new File(staging, "usr/local/bin");
+            binDir.mkdirs();
+            File target = new File(binDir, "droiddeck-session");
+            try (java.io.InputStream in = context.getAssets().open("linuxfs/usr/local/bin/droiddeck-session");
+                 java.io.OutputStream out = new java.io.FileOutputStream(target)) {
+                in.transferTo(out);
+            }
+            target.setExecutable(true, false);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "inject session script: " + e);
+            return false;
+        }
     }
 
     private static void deleteOtherArchives(File dir, String keep) {
@@ -419,7 +517,7 @@ public final class LinuxRuntimeInstaller {
                 && LinuxRuntime.isInstalled(context);
     }
 
-    private static boolean installOnce(Context context, Release release, ProgressListener listener) {
+    private static boolean installOnce(Context context, Release release, boolean clean, ProgressListener listener) {
         File archive = new File(context.getCacheDir(), archiveName(release));
         boolean keepPartial = true;
         try {
@@ -446,26 +544,42 @@ public final class LinuxRuntimeInstaller {
                 return fail("Cannot download DirectAudio", AddonPack.DIRECTAUDIO.getFailure());
             }
             download.done(audioSize);
-            boolean ok = Downloader.downloadFile(release.url, archive, true, release.sha256, (fraction) -> {
-                if (fraction >= 0) download.lastPart(release.size, fraction);
-            });
-            if (!ok) {
-                RuntimeAutoUpdate.downloading(context, release.version, Downloader.canContinue(archive, release.size, release.sha256));
-                return fail("Cannot download the runtime", Downloader.lastFailure());
+            boolean docker = release.dockerImage != null && !release.dockerImage.isEmpty();
+            java.util.List<File> layers = java.util.Collections.emptyList();
+            if (docker) {
+                try {
+                    File layerDir = new File(context.getCacheDir(), "docker-layers");
+                    layers = DockerRegistry.INSTANCE.downloadLayers(context, release.dockerImage, layerDir, fraction -> {
+                        if (fraction >= 0) download.lastPart(release.size, fraction);
+                    });
+                } catch (Exception e) {
+                    RuntimeAutoUpdate.downloading(context, release.version, AddonPack.PROOT.getCutOff());
+                    return fail("Cannot download the runtime", e.getMessage());
+                }
+            } else {
+                boolean ok = Downloader.downloadFile(release.url, archive, true, release.sha256, (fraction) -> {
+                    if (fraction >= 0) download.lastPart(release.size, fraction);
+                });
+                if (!ok) {
+                    RuntimeAutoUpdate.downloading(context, release.version, Downloader.canContinue(archive, release.size, release.sha256));
+                    return fail("Cannot download the runtime", Downloader.lastFailure());
+                }
             }
 
             keepPartial = false;
             RuntimeAutoUpdate.downloading(context, release.version, false);
-            if (listener != null) listener.onProgress(Step.VERIFYING, context.getString(R.string.rtinst_verifying), 0);
-            long archiveBytes = archive.length();
-            String actual = Hashes.sha256(archive, done -> {
-                if (listener != null && archiveBytes > 0) {
-                    listener.onProgress(Step.VERIFYING, context.getString(R.string.rtinst_verifying),
-                            (int) Math.min(100, done * 100 / archiveBytes));
-                }
-            });
-            if (!release.sha256.equalsIgnoreCase(actual))
-                return fail("Runtime checksum mismatch", "wanted " + release.sha256 + ", got " + actual);
+            if (!docker) {
+                if (listener != null) listener.onProgress(Step.VERIFYING, context.getString(R.string.rtinst_verifying), 0);
+                long archiveBytes = archive.length();
+                String actual = Hashes.sha256(archive, done -> {
+                    if (listener != null && archiveBytes > 0) {
+                        listener.onProgress(Step.VERIFYING, context.getString(R.string.rtinst_verifying),
+                                (int) Math.min(100, done * 100 / archiveBytes));
+                    }
+                });
+                if (!release.sha256.equalsIgnoreCase(actual))
+                    return fail("Runtime checksum mismatch", "wanted " + release.sha256 + ", got " + actual);
+            }
 
             File root = LinuxRuntime.rootDir(context);
             File staging = new File(root.getParentFile(), LinuxRuntime.DIR + ".new");
@@ -473,17 +587,42 @@ public final class LinuxRuntimeInstaller {
             recoverInterruptedSwap(root, staging, old);
             if (!discard(staging, null) || !staging.mkdirs()) return fail("Cannot prepare " + staging.getName(), null);
             if (listener != null) listener.onProgress(context.getString(R.string.rtinst_extracting), -1);
-            if (!extract(context, archive, staging, root, listener)) {
+            boolean unpacked;
+            if (docker) {
+                unpacked = true;
+                for (File layer : layers) {
+                    if (!extract(context, layer, staging, root, listener)) { unpacked = false; break; }
+                }
+            } else {
+                unpacked = extract(context, archive, staging, root, listener);
+            }
+            if (!unpacked) {
                 RuntimeFileTree.delete(staging, null);
                 return fail("Cannot unpack the runtime", null);
             }
             FileUtils.writeString(new File(staging, VERSION_FILE), release.version);
+            FileUtils.writeString(new File(staging, DISTRO_FILE), release.distro);
+            if (release.isBase()) {
+                if (!isValidBase(staging) || !injectSessionScript(context, staging)) {
+                    RuntimeFileTree.delete(staging, null);
+                    return fail("The archive is not a usable base system", null);
+                }
+                FileUtils.writeString(new File(staging, BASE_FILE), release.distro);
+            } else {
+                // The image does not carry the session script; the app stages it, so put it
+                // in the staging tree before checking the rootfs shape.
+                injectSessionScript(context, staging);
+                if (!LinuxRuntime.hasRootfsIn(staging)) {
+                    RuntimeFileTree.delete(staging, null);
+                    return fail("The image is not a DroidDeck system", null);
+                }
+            }
 
             if (!discard(old, null)) {
                 discard(staging, null);
                 return fail(SWAP_FAILED, null);
             }
-            java.util.List<String> carryPaths = root.isDirectory()
+            java.util.List<String> carryPaths = !clean && root.isDirectory()
                     ? RuntimeFileTree.existingUserPaths(root, staging) : java.util.Collections.emptyList();
             if (root.isDirectory() && !root.renameTo(old)) {
                 RuntimeFileTree.delete(staging, null);
@@ -532,8 +671,9 @@ public final class LinuxRuntimeInstaller {
             discard(old, null);
             try { com.droiddeck.launcher.session.SessionFiles.INSTANCE.stage(context, root, false); }
             catch (Exception e) { Log.w(TAG, "could not stage the session files into the new runtime", e); }
-            if (!LinuxRuntime.isInstalled(context)) return fail("The runtime is incomplete after unpacking", null);
-            if (SessionPrefs.INSTANCE.keepInstallArchives(context)) LinuxArchives.keepRuntimeCopy(context, archive);
+            if (release.isBase() ? !LinuxRuntime.isBaseInstalled(context) : !LinuxRuntime.isInstalled(context))
+                return fail("The runtime is incomplete after unpacking", null);
+            if (!docker && SessionPrefs.INSTANCE.keepInstallArchives(context)) LinuxArchives.keepRuntimeCopy(context, archive);
             return true;
         } catch (Exception e) {
             Log.e(TAG, "install", e);
@@ -697,6 +837,46 @@ public final class LinuxRuntimeInstaller {
         }
     }
 
+    /** Picks the decompressor by magic bytes: zstd, xz or gzip tarballs all unpack here. */
+    static java.io.InputStream decompress(java.io.InputStream raw) throws java.io.IOException {
+        java.io.PushbackInputStream in = new java.io.PushbackInputStream(raw, 6);
+        byte[] magic = new byte[6];
+        int read = 0;
+        while (read < magic.length) {
+            int n = in.read(magic, read, magic.length - read);
+            if (n < 0) break;
+            read += n;
+        }
+        if (read > 0) in.unread(magic, 0, read);
+        if (read >= 4 && (magic[0] & 0xFF) == 0x28 && (magic[1] & 0xFF) == 0xB5
+                && (magic[2] & 0xFF) == 0x2F && (magic[3] & 0xFF) == 0xFD)
+            return new ZstdCompressorInputStream(in);
+        if (read >= 6 && (magic[0] & 0xFF) == 0xFD && magic[1] == '7' && magic[2] == 'z' && magic[3] == 'X')
+            return new org.apache.commons.compress.compressors.xz.XZCompressorInputStream(in);
+        if (read >= 2 && (magic[0] & 0xFF) == 0x1F && (magic[1] & 0xFF) == 0x8B)
+            return new java.util.zip.GZIPInputStream(in);
+        return in;
+    }
+
+    /** Docker layer whiteouts: `.wh.<name>` deletes, `.wh..wh..opq` clears the directory. */
+    static boolean applyWhiteout(File destination, String entryName) throws java.io.IOException {
+        String normalized = entryName.replace('\\', '/');
+        while (normalized.startsWith("./")) normalized = normalized.substring(2);
+        int slash = normalized.lastIndexOf('/');
+        String base = slash >= 0 ? normalized.substring(slash + 1) : normalized;
+        if (!base.startsWith(".wh.")) return false;
+        File dir = slash >= 0 ? ArchivePaths.inside(destination, normalized.substring(0, slash)) : destination;
+        if (dir == null) return true;
+        if (base.equals(".wh..wh..opq")) {
+            File[] children = dir.listFiles();
+            if (children != null) for (File child : children) RuntimeFileTree.delete(child, null);
+            return true;
+        }
+        File target = new File(dir, base.substring(4));
+        if (target.exists()) RuntimeFileTree.delete(target, null);
+        return true;
+    }
+
     public static boolean extract(Context context, File archive, File destination, ProgressListener listener) {
         return extract(context, archive, destination, destination, listener);
     }
@@ -709,10 +889,11 @@ public final class LinuxRuntimeInstaller {
         int lastPercent = -1;
         try (CountingInputStream counting = new CountingInputStream(
                 new BufferedInputStream(new FileInputStream(archive), 1 << 16));
-             InputStream in = new ZstdCompressorInputStream(counting);
+             InputStream in = decompress(counting);
              TarArchiveInputStream tar = new TarArchiveInputStream(in)) {
             TarArchiveEntry entry;
             while ((entry = tar.getNextTarEntry()) != null) {
+                if (applyWhiteout(destination, entry.getName())) continue;
                 File file = ArchivePaths.inside(destination, entry.getName());
                 if (file == null) {
                     Log.w(TAG, "skipping entry outside the rootfs: " + entry.getName());

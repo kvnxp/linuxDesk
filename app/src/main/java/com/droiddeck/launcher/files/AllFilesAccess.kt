@@ -11,16 +11,16 @@ object AllFilesAccess {
     private val VOLUME = Regex("^(/storage/emulated/\\d+|/storage/[^/]+|/sdcard)(/.*)?$")
     private val APP_FOLDERS = listOf("/Android/data", "/Android/obb")
 
-    fun missing(sdk: Int = Build.VERSION.SDK_INT, granted: () -> Boolean = { Environment.isExternalStorageManager() }): Boolean =
+    fun missing(sdk: Int = Build.VERSION.SDK_INT, granted: () -> Boolean = { runCatching { Environment.isExternalStorageManager() }.getOrDefault(false) }): Boolean =
         sdk >= Build.VERSION_CODES.R && !granted()
 
-    fun state(sdk: Int = Build.VERSION.SDK_INT, granted: () -> Boolean = { Environment.isExternalStorageManager() }): String = when {
+    fun state(sdk: Int = Build.VERSION.SDK_INT, granted: () -> Boolean = { runCatching { Environment.isExternalStorageManager() }.getOrDefault(false) }): String = when {
         sdk < Build.VERSION_CODES.R -> "not needed"
         granted() -> "granted"
         else -> "missing"
     }
 
-    fun mayHideFilesIn(path: String, sdk: Int = Build.VERSION.SDK_INT, granted: () -> Boolean = { Environment.isExternalStorageManager() }): Boolean =
+    fun mayHideFilesIn(path: String, sdk: Int = Build.VERSION.SDK_INT, granted: () -> Boolean = { runCatching { Environment.isExternalStorageManager() }.getOrDefault(false) }): Boolean =
         covers(path) && missing(sdk, granted)
 
     /** Whether reading [path] takes all-files access: shared storage, outside the per-app folders directly under a volume's root, which Android always lets the app use. */

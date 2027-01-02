@@ -24,6 +24,7 @@ import java.util.Locale
 
 object LinuxArchives {
     private const val TAG = "LinuxArchives"
+    const val BACKUP_MARKER = ".droiddeck-backup-distro"
 
     enum class Format(val ext: String) {
         TAR("tar"), TAR_GZ("tar.gz"), TAR_ZST("tar.zst")
@@ -48,6 +49,9 @@ object LinuxArchives {
     @JvmStatic
     fun listBackups(context: Context): List<File> =
         storedFiles(backupsDir(context)).sortedByDescending { it.lastModified() }
+
+    @JvmStatic
+    fun deleteFile(file: File): Boolean = file.delete()
 
     private fun copyFile(source: File, target: File, onProgress: (String, Int) -> Unit, stage: String): Boolean {
         target.parentFile?.mkdirs()
@@ -163,6 +167,13 @@ object LinuxArchives {
                 TarArchiveOutputStream(out, "UTF-8").use { tar ->
                     tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
                     tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
+                    val marker = TarArchiveEntry(BACKUP_MARKER).apply {
+                        size = LinuxRuntimeInstaller.installedDistro(context).orEmpty()
+                            .toByteArray(Charsets.UTF_8).size.toLong()
+                    }
+                    tar.putArchiveEntry(marker)
+                    tar.write(LinuxRuntimeInstaller.installedDistro(context).orEmpty().toByteArray(Charsets.UTF_8))
+                    tar.closeArchiveEntry()
                     val buf = ByteArray(1 shl 16)
                     for (file in files) {
                         val rel = file.relativeTo(root).path
@@ -253,9 +264,15 @@ object LinuxArchives {
                 RuntimeFileTree.delete(staging, null)
                 return@runCatching context.getString(R.string.linux_backup_invalid)
             }
-            if (!File(staging, ".version").isFile) {
+            if (!File(staging, ".version").isFile || !LinuxRuntime.hasRootfsIn(staging)) {
                 RuntimeFileTree.delete(staging, null)
                 return@runCatching context.getString(R.string.linux_backup_invalid)
+            }
+            val marker = File(staging, BACKUP_MARKER)
+            if (marker.isFile) {
+                val distro = marker.readText().trim()
+                if (distro.isNotEmpty()) File(staging, ".distro").writeText(distro)
+                marker.delete()
             }
             if (!LinuxRuntimeInstaller.discard(old, null)) error("Cannot prepare restore area")
             if (root.isDirectory() && !root.renameTo(old)) {

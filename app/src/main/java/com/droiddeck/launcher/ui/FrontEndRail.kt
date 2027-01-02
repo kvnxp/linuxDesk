@@ -216,6 +216,7 @@ internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "setup" -> R.string.rail_setup to Icons.Filled.Settings
     "files" -> R.string.fm_rail_title to Icons.Filled.Folder
     "storage" -> R.string.rail_storage to Icons.Filled.SdStorage
+    "linux" -> R.string.rail_linux to Icons.Filled.Terminal
     "sync" -> R.string.rail_sync to Icons.Filled.Sync
     "decky" -> R.string.rail_decky to DeckyIcon
     "boot-movies" -> R.string.rail_boot_movies to Icons.Filled.Movie

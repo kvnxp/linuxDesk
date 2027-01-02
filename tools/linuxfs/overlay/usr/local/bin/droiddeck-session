@@ -1193,6 +1193,9 @@ start_trainers() {
 
 case $mode in
   desktop)
+    if [ -x /usr/local/bin/droiddeck-base-desktop ]; then
+      exec /usr/local/bin/droiddeck-base-desktop
+    fi
     exec pcmanfm
     ;;
   run)

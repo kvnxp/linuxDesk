@@ -196,7 +196,7 @@ internal fun SetupPanel(
         s.busy -> stringResource(R.string.common_working)
         s.removalPending -> stringResource(R.string.setup_retry_removal)
         !s.ready -> stringResource(R.string.setup_install)
-        s.available != null && s.available != s.installed -> stringResource(R.string.common_update)
+        com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.isUpdateAvailable(ctx, s.available) -> stringResource(R.string.common_update)
         else -> stringResource(R.string.setup_manage)
     }
     val colors = MaterialTheme.colorScheme
@@ -397,7 +397,7 @@ internal fun SetupPanel(
                                     s.busy -> null
                                     s.removalPending -> stringResource(R.string.runtime_removal_incomplete)
                                     !s.ready -> stringResource(R.string.setup_runtime_missing)
-                                    s.available != null && s.available != s.installed -> stringResource(R.string.setup_runtime_update, s.installed ?: stringResource(R.string.setup_installed))
+                                    com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.isUpdateAvailable(ctx, s.available) -> stringResource(R.string.setup_runtime_update, s.installed ?: stringResource(R.string.setup_installed))
                                     else -> stringResource(R.string.setup_runtime_current, s.installed ?: stringResource(R.string.setup_installed))
                                 },
                                 divider = divider && !s.busy,

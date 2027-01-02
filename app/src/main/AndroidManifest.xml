@@ -181,6 +181,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation"
             android:theme="@style/AppTheme" />
 
+        <!-- FrontEndActivity disabled: only DesktopOnlyActivity will be used. -->
         <activity
             android:name=".FrontEndActivity"
             android:exported="true"

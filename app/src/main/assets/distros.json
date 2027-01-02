@@ -1,0 +1,134 @@
+{
+  "distros": [
+    {
+      "id": "ubuntu",
+      "name": "DroidDeck",
+      "version": "ubuntu-r1-rc9",
+      "kind": "image",
+      "recommended": true,
+      "catalog": "linuxfs-ubuntu.json",
+      "pinned": {
+        "url": "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/ubuntu-r1-rc9/ubuntu-r1-rc9.tar.zst",
+        "sha256": "cbb4eb32c8e333343332de4b0ab5eba27de0fa5b9cec74ce80144acb936b6d6f",
+        "size": 378307372
+      },
+      "defaultDesktop": "kde",
+      "desktops": [
+        {
+          "id": "kde",
+          "name": "KDE Plasma",
+          "kind": "pack"
+        }
+      ]
+    },
+    {
+      "id": "ubuntu-base",
+      "name": "Ubuntu base",
+      "version": "26.04.1",
+      "kind": "base",
+      "url": "https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/ubuntu-base-26.04.1-base-arm64.tar.gz",
+      "sha256": "5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd",
+      "size": 35092106,
+      "format": "gz",
+      "defaultDesktop": "none",
+      "essentials": [
+        "sudo",
+        "python3",
+        "curl",
+        "wget",
+        "vim",
+        "nano",
+        "git",
+        "locales",
+        "apt-utils",
+        "dbus",
+        "libegl1",
+        "libgl1",
+        "libgbm1"
+      ],
+      "desktops": [
+        {
+          "id": "kde",
+          "name": "KDE Plasma",
+          "kind": "apt",
+          "apt": "kubuntu-desktop",
+          "launch": "startplasma-wayland"
+        },
+        {
+          "id": "gnome",
+          "name": "GNOME",
+          "kind": "apt",
+          "apt": "ubuntu-desktop xwayland",
+          "launch": "gnome-session"
+        },
+        {
+          "id": "xfce",
+          "name": "XFCE",
+          "kind": "apt",
+          "apt": "xfce4 xwayland",
+          "launch": "xfce4-session"
+        },
+        {
+          "id": "lxqt",
+          "name": "LXQt",
+          "kind": "apt",
+          "apt": "lxqt xwayland",
+          "launch": "lxsession"
+        }
+      ]
+    },
+    {
+      "id": "debian",
+      "name": "Debian base",
+      "version": "13 (trixie)",
+      "kind": "docker",
+      "image": "library/debian:trixie",
+      "defaultDesktop": "none",
+      "essentials": [
+        "sudo",
+        "python3",
+        "curl",
+        "wget",
+        "vim",
+        "nano",
+        "git",
+        "locales",
+        "apt-utils",
+        "dbus",
+        "libegl1",
+        "libgl1",
+        "libgbm1"
+      ],
+      "desktops": [
+        {
+          "id": "kde",
+          "name": "KDE Plasma",
+          "kind": "apt",
+          "apt": "kde-plasma-desktop",
+          "launch": "startplasma-wayland"
+        },
+        {
+          "id": "gnome",
+          "name": "GNOME",
+          "kind": "apt",
+          "apt": "gnome xwayland",
+          "launch": "gnome-session"
+        },
+        {
+          "id": "xfce",
+          "name": "XFCE",
+          "kind": "apt",
+          "apt": "xfce4 xwayland",
+          "launch": "xfce4-session"
+        },
+        {
+          "id": "lxqt",
+          "name": "LXQt",
+          "kind": "apt",
+          "apt": "lxqt xwayland",
+          "launch": "lxsession"
+        }
+      ]
+    }
+  ]
+}

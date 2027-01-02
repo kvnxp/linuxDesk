@@ -31,6 +31,27 @@ import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 
 /** The launcher as a whole: rail and page, opened on each tab through FrontEndState.navigate. */
+@DroidDeckPreviews @Composable private fun LinuxSystemsPreview() = PreviewHost {
+    LinuxSystemsPage(sampleState(), sampleActions, Modifier.fillMaxSize())
+}
+
+@DroidDeckPreviews @Composable private fun LinuxWizardPreview() = PreviewHost {
+    val entries = com.droiddeck.launcher.runtime.DistroCatalog.parse(
+        """
+        {"distros":[
+          {"id":"ubuntu","name":"DroidDeck","version":"r26","kind":"image","recommended":true,"defaultDesktop":"kde","desktops":[{"id":"kde","name":"KDE Plasma","kind":"pack"}]},
+          {"id":"debian","name":"Debian base","version":"13","kind":"docker","image":"library/debian:trixie","defaultDesktop":"none","desktops":[{"id":"xfce","name":"XFCE","kind":"apt","apt":"xfce4","launch":"xfce4-session"}]}
+        ]}
+        """.trimIndent()
+    )
+    LinuxDistroStep(
+        entries = entries,
+        releases = entries.associate { it.id to it.pinnedRelease() },
+        selectedId = null, installedDistro = null, installedVersion = null, error = null,
+        onSelect = {}, onContinue = {}, onClose = {},
+    )
+}
+
 @Composable
 private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Library.SteamGame> = sampleGames, ready: Boolean = true) =
     PreviewHost { FrontEndScreen(sampleState(games = games, navigate = tab, ready = ready), sampleActions) }
@@ -418,6 +439,8 @@ internal val previewCases: List<PreviewCase> = com.droiddeck.launcher.files.expl
     PreviewCase("android-app-display") { AndroidAppDisplaySetting() },
     PreviewCase("android-app-display-options") { AndroidAppDisplaySetting(open = true) },
     PreviewCase("runtime-missing") { Launcher("setup", ready = false) },
+    PreviewCase("linux-systems") { LinuxSystemsPreview() },
+    PreviewCase("linux-wizard") { LinuxWizardPreview() },
     PreviewCase("frosted-steam-tab") { FrostedLauncher("steam") },
     PreviewCase("frosted-library", storesLoaded) { FrostedLauncher("games") },
     PreviewCase("frosted-settings-cards") { FrostedLauncher("setup", cards = true) },

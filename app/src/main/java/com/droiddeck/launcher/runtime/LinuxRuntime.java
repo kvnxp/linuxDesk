@@ -124,9 +124,25 @@ public final class LinuxRuntime {
         return hasRootfs(context) && (patchedProot(context) || rootfsProotReady(context));
     }
 
-    public static boolean hasRootfs(Context context) {
+    /** A stock base system: no gamescope/Mesa, but a shell-capable rootfs with our session script. */
+    public static boolean isBaseInstalled(Context context) {
         if (LinuxRuntimeInstaller.isRemoving() || LinuxRuntimeInstaller.hasRemovalPending(context)) return false;
         File root = rootDir(context);
+        return new File(root, LinuxRuntimeInstaller.BASE_FILE).isFile()
+                && (new File(root, "bin/bash").exists() || new File(root, "usr/bin/bash").exists())
+                && (patchedProot(context) || rootfsProotReady(context));
+    }
+
+    public static boolean isAnySystemInstalled(Context context) {
+        return isInstalled(context) || isBaseInstalled(context);
+    }
+
+    public static boolean hasRootfs(Context context) {
+        if (LinuxRuntimeInstaller.isRemoving() || LinuxRuntimeInstaller.hasRemovalPending(context)) return false;
+        return hasRootfsIn(rootDir(context));
+    }
+
+    public static boolean hasRootfsIn(File root) {
         return (new File(root, "usr/bin/gamescope").isFile() || new File(root, "usr/games/gamescope").isFile())
                 && (new File(root, SESSION_SCRIPT.substring(1)).isFile()
                         || new File(root, LegacyNames.SESSION_SCRIPT.substring(1)).isFile());

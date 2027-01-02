@@ -140,6 +140,11 @@ object DesktopCatalog {
             FileUtils.readString(File(root, ".droiddeck-pkg-$DESKTOP_ID"))?.trim() ==
                 (DesktopPack.info(root)?.tag ?: BuildConfig.DESKTOP_KDE_TAG)
 
+    /** A desktop apt-installed into a stock base system by the wizard; not the KDE pack. */
+    fun baseDesktopInstalled(root: File): Boolean =
+        File(root, LinuxRuntimeInstaller.BASE_DESKTOP_FILE).isFile &&
+            File(root, "usr/local/bin/droiddeck-base-desktop").canExecute()
+
     fun desktopPresent(context: Context): Boolean {
         val root = LinuxRuntime.rootDir(context)
         return File(root, DesktopRemoval.PENDING).exists() || marker(context, DESKTOP_ID).exists() ||

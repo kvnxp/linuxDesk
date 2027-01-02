@@ -62,6 +62,22 @@ class RuntimeCatalogFailureTest {
         assertTrue(error, error.startsWith("127.0.0.1: ConnectException"))
     }
 
+    @Test fun aDistroCatalogNamesItsDistro() {
+        serve("""{"version":"12","url":"http://127.0.0.1/rootfs.tar.zst","sha256":"${"a".repeat(64)}","size":5}"""
+        ).use { socket ->
+            val release = LinuxRuntimeInstaller.fetchRelease(
+                "http://127.0.0.1:${socket.localPort}/linuxfs-debian.json", "debian",
+            )
+            assertNotNull(release)
+            assertEquals("debian", release!!.distro)
+            assertEquals("12", release.version)
+        }
+        assertEquals(
+            "https://raw.githubusercontent.com/Droid-Deck/DroidDeck-Components/main/linuxfs-debian.json",
+            LinuxRuntimeInstaller.catalogUrlFor("debian"),
+        )
+    }
+
     @Test fun aValidCatalogClearsTheEarlierError() {
         assertNull(fetch(""))
         val release = fetch("""{"version":"2","url":"http://127.0.0.1/rootfs.tar.zst","sha256":"${"a".repeat(64)}","size":5}""")

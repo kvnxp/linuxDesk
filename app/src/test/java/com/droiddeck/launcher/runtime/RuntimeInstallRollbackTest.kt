@@ -92,7 +92,8 @@ class RuntimeInstallRollbackTest {
             ZstdCompressorOutputStream(bytes).use { zstd ->
                 TarArchiveOutputStream(zstd).use { tar ->
                     for ((name, value) in listOf("root/.bashrc" to "shipped home", "usr/bin/new" to "new runtime",
-                            "opt/appimages/user/block" to "shipped app")) {
+                            "opt/appimages/user/block" to "shipped app", "usr/bin/gamescope" to "gamescope",
+                            "usr/local/bin/droiddeck-session" to "session")) {
                         val data = value.toByteArray()
                         tar.putArchiveEntry(TarArchiveEntry(name).apply { size = data.size.toLong() })
                         tar.write(data)
@@ -383,5 +384,63 @@ class RuntimeInstallRollbackTest {
         progress.lastPart(800L, 0.5f)
         progress.lastPart(800L, 1f)
         assertEquals(listOf(40, 50, 60, 100), seen)
+    }
+
+    private fun servedRelease(files: List<Pair<String, String>>): Pair<ServerSocket, LinuxRuntimeInstaller.Release> {
+        val payload = ByteArrayOutputStream().also { bytes ->
+            ZstdCompressorOutputStream(bytes).use { zstd ->
+                TarArchiveOutputStream(zstd).use { tar ->
+                    for ((name, value) in files) {
+                        val data = value.toByteArray()
+                        tar.putArchiveEntry(TarArchiveEntry(name).apply { size = data.size.toLong() })
+                        tar.write(data)
+                        tar.closeArchiveEntry()
+                    }
+                }
+            }
+        }.toByteArray()
+        val digest = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
+        val server = ServerSocket(0)
+        val thread = serveOnce(server, "HTTP/1.1 200 OK", payload)
+        server.setSoTimeout(0)
+        return server to LinuxRuntimeInstaller.Release(
+            "synthetic", "http://127.0.0.1:${server.localPort}/runtime.tar.zst", digest, payload.size.toLong())
+    }
+
+    @Test fun aCleanInstallDiscardsUserDataAndMarksTheDistro() {
+        val context = packedContext()
+        val root = LinuxRuntime.rootDir(context)
+        put(root, "root/save.dat", "original user data")
+        put(root, "usr/bin/gamescope", "gamescope")
+        put(root, "usr/local/bin/droiddeck-session", "session")
+        val (server, release) = servedRelease(listOf(
+            "root/.bashrc" to "shipped home",
+            "usr/bin/gamescope" to "gamescope",
+            "usr/local/bin/droiddeck-session" to "session",
+            "usr/bin/new" to "new runtime"))
+        try {
+            assertTrue(LinuxRuntimeInstaller.install(context, release, true, null))
+        } finally { server.close() }
+        assertFalse(File(root, "root/save.dat").exists())
+        assertEquals("shipped home", File(root, "root/.bashrc").readText())
+        assertEquals("ubuntu", File(root, ".distro").readText().trim())
+        assertEquals("synthetic", LinuxRuntimeInstaller.installedVersion(context))
+        assertEquals("ubuntu", LinuxRuntimeInstaller.installedDistro(context))
+    }
+
+    @Test fun anImageWithoutGamescopeNeverReplacesTheCurrentSystem() {
+        val context = packedContext()
+        val root = LinuxRuntime.rootDir(context)
+        put(root, "root/save.dat", "keep me")
+        put(root, "usr/bin/gamescope", "gamescope")
+        put(root, "usr/local/bin/droiddeck-session", "session")
+        put(root, ".version", "previous")
+        val (server, release) = servedRelease(listOf("usr/bin/new" to "new runtime"))
+        try {
+            assertFalse(LinuxRuntimeInstaller.install(context, release, true, null))
+        } finally { server.close() }
+        assertEquals("keep me", File(root, "root/save.dat").readText())
+        assertEquals("previous", File(root, ".version").readText().trim())
+        assertTrue(LinuxRuntimeInstaller.installError().orEmpty().contains("not a DroidDeck system"))
     }
 }

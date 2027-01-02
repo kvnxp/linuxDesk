@@ -1387,9 +1387,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val repair = intent.getBooleanExtra(EXTRA_REPAIR_RUNTIME, false)
             intent.removeExtra(EXTRA_REPAIR_RUNTIME)
             val needRuntime = repair || com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.installedVersion(this) == null
-            val needResume = !needRuntime && com.droiddeck.launcher.runtime.DesktopCatalog.interrupted(this).isNotEmpty()
+            val baseDesktop = com.droiddeck.launcher.runtime.DesktopCatalog.baseDesktopInstalled(
+                com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(this))
+            val needResume = !needRuntime && !baseDesktop &&
+                com.droiddeck.launcher.runtime.DesktopCatalog.interrupted(this).isNotEmpty()
             val needDesktop = intent.getStringExtra(SessionService.EXTRA_MODE) == SessionService.MODE_DESKTOP &&
-                (repair || !com.droiddeck.launcher.runtime.DesktopCatalog.desktopInstalled(this))
+                (repair || !com.droiddeck.launcher.runtime.DesktopCatalog.desktopInstalled(this)) &&
+                !baseDesktop
             val program = intent.getStringExtra(SessionService.EXTRA_PROGRAM)
             val protonUser = (intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM) == SessionService.MODE_STEAM ||
                 program == com.droiddeck.launcher.runtime.BattleNet.PROGRAM || program == com.droiddeck.launcher.session.NoSteamLaunch.PROTON_RUN

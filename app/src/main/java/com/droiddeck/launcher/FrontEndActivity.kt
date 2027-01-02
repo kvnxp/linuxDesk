@@ -1850,6 +1850,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onInstallPackage = { id -> installPackage(id) },
                         onRemovePackage = { id -> removePackage(id) },
                         onRuntime = { onRuntimeButton() },
+                        onRuntimeClean = { onRuntimeCleanButton() },
+                        onRemoveRuntime = { removeRuntime() },
                         onVkBridge = { on ->
                             SessionPrefs.setVkBridge(this, on); SessionPrefs.setMaliFallbackByAuto(this, ""); vkBridge = on
                             refreshSteamGpuDrawing()
@@ -4154,7 +4156,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             showRemove = true
             return
         }
-        if (installed != null && release?.version == installed) {
+        if (installed != null && release != null && !LinuxRuntimeInstaller.hasUpdate(this, release)) {
             showRuntimeActions = release
             return
         }
@@ -4430,9 +4432,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         followRuntimeOperation { removal.run(it) }
     }
 
-    private fun install(release: LinuxRuntimeInstaller.Release) {
+    private fun onRuntimeCleanButton() {
+        if (runtimeChangesBlocked() || removalPending) return
+        val release = available ?: run { Thread({ checkCatalog() }, "catalog").start(); return }
+        if (installed == null) { install(release); return }
+        install(release, clean = true)
+    }
+
+    private fun install(release: LinuxRuntimeInstaller.Release, clean: Boolean = false) {
         com.droiddeck.launcher.runtime.RuntimeInstallService.start(this, release)
-        followRuntimeOperation(onboarding = true) { listener -> LinuxRuntimeInstaller.install(this, release, listener) }
+        followRuntimeOperation(onboarding = true) { listener -> LinuxRuntimeInstaller.install(this, release, clean, listener) }
     }
 
     private fun followRuntimeOperation(onboarding: Boolean = false, run: (LinuxRuntimeInstaller.ProgressListener) -> Boolean?) {
